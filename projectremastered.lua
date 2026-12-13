@@ -41,7 +41,8 @@ local ISLAND_HEIGHT = 150        -- TP đảo: độ cao dự phòng nếu khôn
 local ISLAND_RAY_UP = 600        -- TP đảo: bắn tia từ độ cao này xuống để tìm mặt đảo
 local PROBE_MAX = 3              -- Auto Level: thử Number 1..PROBE_MAX cho mỗi bảng quest
 local TP_SPEED = 300             -- tốc độ bay khi TP đảo/NPC (studs/giây)
-local STAT_NAMES = { "Melee", "Defense", "Sword", "Gun", "Blox Fruit" } -- tên gửi lên RequestAddStat
+local STAT_NAMES = { "Melee", "Defense", "Sword", "Gun", "Blox Fruits" } -- tên gửi lên RequestAddStat
+local STAT_LABELS = { ["Demon Fruit"] = "Blox Fruits" }                    -- tên hiển thị trong menu
 local STAT_INTERVAL = 1          -- Auto Stat: chu kỳ kiểm tra điểm còn lại (giây)
 
 -- Auto Level: { level tối thiểu, tên quest (Table) }, xếp tăng dần theo level.
@@ -960,7 +961,7 @@ local NEAR_RANGE = 500        -- Near: bán kính (stud) quanh chỗ bấm Start
 local CANDY_MAX_LEVEL = 100   -- Candy: chỉ đánh quái dưới level này
 local ISLAND_FALLBACK = 1500  -- không đọc được danh sách đảo: coi 1500 stud là "cả đảo"
 local CLUSTER_RADIUS = 150    -- các điểm spawn gần nhau gộp thành 1 điểm dừng
-local DWELL = 0.7             -- đứng ở mỗi điểm spawn bao lâu (giây) để quái load / hồi sinh
+local DWELL = 0.8             -- đứng ở mỗi điểm spawn bao lâu (giây) để quái load / hồi sinh
 local Farm = {
 	-- Candy: check = chu kỳ chọn quái (giây), arrive = chờ quái load khi mới tới đảo (không còn quét bãi quái),
 	-- link = gộp điểm spawn cách nhau < link stud thành 1 đảo, mobRadius = quái cách điểm spawn <= mobRadius coi là thuộc đảo,
@@ -3421,11 +3422,66 @@ local function buildGui()
 		return vbox
 	end
 
+	-- điều hướng dựng TRƯỚC nội dung các trang: nếu một trang lỗi thì tab / kéo menu / bật tắt menu vẫn dùng được
+	local showTab, setAutoLevel
+	-- =====================================================
+	-- TAB SWITCH + MENU OPEN/CLOSE
+	-- =====================================================
+	local currentPage = nil
+	function showTab(name)
+		for i, n in ipairs(tabNames) do
+			local active = (n == name)
+			tw(tabButtons[n], 0.15, { TextColor3 = active and C.text or C.muted })
+			local pg = pages[n]
+			if active then
+				if currentPage ~= name then
+					pg.Position = PAGE_POS + UDim2.fromOffset(18, 0)
+					pg.Visible = true
+					tw(pg, 0.25, { Position = PAGE_POS }, Enum.EasingStyle.Quint)
+				end
+				local y = TAB_Y0 + (i - 1) * (TAB_H + 2)
+				tw(sideSel, 0.25, { Position = UDim2.fromOffset(6, y + 2) }, Enum.EasingStyle.Quint)
+				tw(indicator, 0.25, { Position = UDim2.fromOffset(0, y + (TAB_H - 16) / 2) }, Enum.EasingStyle.Quint)
+			else
+				pg.Visible = false
+			end
+		end
+		currentPage = name
+	end
+	for n, b in pairs(tabButtons) do
+		b.MouseButton1Click:Connect(function() showTab(n) end)
+	end
+
+	local menuOpen = false
+	local function setMenu(open)
+		menuOpen = open
+		if open then
+			main.Visible = true
+			uiScale.Scale = 0.9
+			tw(uiScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+			tw(blur, 0.3, { Size = BLUR_SIZE })
+		else
+			tw(uiScale, 0.18, { Scale = 0.9 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			tw(blur, 0.2, { Size = 0 })
+			task.delay(0.2, function()
+				if not menuOpen then main.Visible = false end
+			end)
+		end
+	end
+
+	local fabDrag = makeDraggable(fab, fab)
+	makeDraggable(header, main)
+	fab.MouseButton1Click:Connect(function()
+		if fabDrag.moved then return end
+		setMenu(not menuOpen)
+	end)
+	closeBtn.MouseButton1Click:Connect(function() setMenu(false) end)
+
+	local okBuild, errBuild = pcall(function()
 	-- =====================================================
 	-- MAIN PAGE (Auto Farm Level)
 	-- =====================================================
 	local placeMain = places.Main
-	local showTab, setAutoLevel
 	local autoLevelT
 
 	makeSection(placeMain, "Farm")
@@ -3851,7 +3907,11 @@ local function buildGui()
 
 	-- Auto Execute: bật thì xếp AUTO_EXECUTE_SCRIPT vào hàng đợi của executor (queue_on_teleport);
 	-- script chạy lại ở server mới sẽ tự bật lại công tắc này (qua Save settings) nên đổi server nhiều lần vẫn chạy
-	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+	local qot
+pcall(function()
+		local g = (getgenv and getgenv()) or _G
+		qot = g.queue_on_teleport or (g.syn and g.syn.queue_on_teleport) or (g.fluxus and g.fluxus.queue_on_teleport)
+	end)
 	local autoExecT = makeToggle("Auto Execute", function(on)
 		if not on then
 			ui.miscInfo("Auto Execute off (already queued code still runs on the next server change)")
@@ -3906,58 +3966,23 @@ local function buildGui()
 	end
 
 
-	-- =====================================================
-	-- TAB SWITCH + MENU OPEN/CLOSE
-	-- =====================================================
-	local currentPage = nil
-	function showTab(name)
-		for i, n in ipairs(tabNames) do
-			local active = (n == name)
-			tw(tabButtons[n], 0.15, { TextColor3 = active and C.text or C.muted })
-			local pg = pages[n]
-			if active then
-				if currentPage ~= name then
-					pg.Position = PAGE_POS + UDim2.fromOffset(18, 0)
-					pg.Visible = true
-					tw(pg, 0.25, { Position = PAGE_POS }, Enum.EasingStyle.Quint)
-				end
-				local y = TAB_Y0 + (i - 1) * (TAB_H + 2)
-				tw(sideSel, 0.25, { Position = UDim2.fromOffset(6, y + 2) }, Enum.EasingStyle.Quint)
-				tw(indicator, 0.25, { Position = UDim2.fromOffset(0, y + (TAB_H - 16) / 2) }, Enum.EasingStyle.Quint)
-			else
-				pg.Visible = false
+	-- cập nhật số điểm còn lại khi đang xem tab Stats
+	task.spawn(function()
+		while task.wait(1) do
+			if menuOpen and currentPage == "Stats" then
+				local pts = Stat.getPoints()
+				statPtsSet("Points left: " .. (pts and tostring(pts) or "?"))
 			end
 		end
-		currentPage = name
-	end
-	for n, b in pairs(tabButtons) do
-		b.MouseButton1Click:Connect(function() showTab(n) end)
-	end
-
-	local menuOpen = false
-	local function setMenu(open)
-		menuOpen = open
-		if open then
-			main.Visible = true
-			uiScale.Scale = 0.9
-			tw(uiScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
-			tw(blur, 0.3, { Size = BLUR_SIZE })
-		else
-			tw(uiScale, 0.18, { Scale = 0.9 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-			tw(blur, 0.2, { Size = 0 })
-			task.delay(0.2, function()
-				if not menuOpen then main.Visible = false end
-			end)
-		end
-	end
-
-	local fabDrag = makeDraggable(fab, fab)
-	makeDraggable(header, main)
-	fab.MouseButton1Click:Connect(function()
-		if fabDrag.moved then return end
-		setMenu(not menuOpen)
 	end)
-	closeBtn.MouseButton1Click:Connect(function() setMenu(false) end)
+	end)
+	if not okBuild then
+		warn("MinhDz GUI error:", errBuild)
+		local el = makeLabel("Error while building the menu: " .. tostring(errBuild), 11, Color3.fromRGB(255, 120, 120))
+		el.Size = UDim2.new(1, 0, 0, 0)
+		el.AutomaticSize = Enum.AutomaticSize.Y
+		el.Parent = places.Main
+	end
 
 	-- Khởi động
 	langHooks[#langHooks + 1] = function() ui.updateStatus() end
@@ -3973,16 +3998,6 @@ local function buildGui()
 	showTab("Main")
 	setMenu(true)
 	task.delay(2, Save.load) -- chờ game tải xong rồi nạp lại những gì đã bật
-
-	-- cập nhật số điểm còn lại khi đang xem tab Stats
-	task.spawn(function()
-		while task.wait(1) do
-			if menuOpen and currentPage == "Stats" then
-				local pts = Stat.getPoints()
-				statPtsSet("Points left: " .. (pts and tostring(pts) or "?"))
-			end
-		end
-	end)
 end
 
 buildGui()
