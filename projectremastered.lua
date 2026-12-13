@@ -23,7 +23,7 @@ local player = Players.LocalPlayer
 -- Dán dòng chạy script của bạn vào giữa [==[ ]==], ví dụ link GitHub raw:
 --   loadstring(game:HttpGet("https://raw.githubusercontent.com/USER/REPO/main/AutoFarm.lua"))()
 local AUTO_EXECUTE_SCRIPT = [==[
-
+loadstring(game:HttpGet("https://raw.githubusercontent.com/skibidioile761/minhdz/refs/heads/main/projectremastered.lua"))()
 ]==]
 local WEAPON_ARGS = {            -- số gửi vào Remote:FireServer(...) theo tên vũ khí
 	["Combat"] = { 5 },
