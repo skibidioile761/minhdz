@@ -1,4003 +1,1685 @@
--- AutoFarm v7 (giao diện kiểu hub: sidebar trái, công tắc, thanh trượt, dropdown)
--- Main: Auto Chest, Auto Farm Level (đọc level từ TextLabel "Lv. N" -> chọn quest theo LEVEL_QUESTS -> dò Number -> farm),
---       dropdown Attack Mode (Fast / Super Fast / Legit), dropdown Weapon (+ Weapon 2 khi Super), Height, Attack delay
--- Visual: ESP Player / Chest / Enemies, Fullbright
--- Player: chọn người chơi (dropdown), Refresh, Spectate, TP tức thời / bay tới, Walk Speed, Jump Power
--- Teleport: TP đảo / NPC     Stats: cộng điểm     Misc: Rejoin, Server Hop, Anti AFK, Auto Execute, Save settings
--- Ngôn ngữ: góc dưới trái menu (English mặc định, Tiếng Việt)
-
-local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local Lighting = game:GetService("Lighting")
-local TeleportService = game:GetService("TeleportService")
-local HttpService = game:GetService("HttpService")
-local VirtualUser = game:GetService("VirtualUser")
-
-local player = Players.LocalPlayer
-
--- ================= CONFIG =================
--- Auto Execute (tab Misc): đoạn mã này được đưa vào hàng đợi chạy lại sau khi đổi server / rejoin.
--- Dán dòng chạy script của bạn vào giữa [==[ ]==], ví dụ link GitHub raw:
---   loadstring(game:HttpGet("https://raw.githubusercontent.com/USER/REPO/main/AutoFarm.lua"))()
-local AUTO_EXECUTE_SCRIPT = [==[
-loadstring(game:HttpGet("https://raw.githubusercontent.com/skibidioile761/minhdz/refs/heads/main/projectremastered.lua"))()
-]==]
-local WEAPON_ARGS = {            -- số gửi vào Remote:FireServer(...) theo tên vũ khí
-	["Combat"] = { 5 },
-	["Ice-Ice"] = { 3 },
-}
-local DEFAULT_ARGS = { 1 }       -- vũ khí không có trong bảng trên
-local LEGIT_DELAY = 0.06         -- delay Legit Attack (spam click)
-local KILLS_FOR_QUEST = 5        -- số kill mặc định nếu không tự xác định được
-local CHEST_NAMES = { "Chest1", "Chest2", "Chest3" }
-local CHEST_INTERVAL = 0.6       -- chu kỳ chạm rương (giây)
-local BLUR_SIZE = 8              -- độ mờ nền khi mở menu
-local BOSS_NUMBER = 3            -- Number này là boss
-local BOSS_WAIT = 0.9            -- giây không thấy boss -> tụt xuống Number BOSS_NUMBER-1
-local ISLAND_HEIGHT = 150        -- TP đảo: độ cao dự phòng nếu không dò được mặt đất
-local ISLAND_RAY_UP = 600        -- TP đảo: bắn tia từ độ cao này xuống để tìm mặt đảo
-local PROBE_MAX = 3              -- Auto Level: thử Number 1..PROBE_MAX cho mỗi bảng quest
-local TP_SPEED = 300             -- tốc độ bay khi TP đảo/NPC (studs/giây)
-local STAT_NAMES = { "Melee", "Defense", "Sword", "Gun", "Blox Fruits" } -- tên gửi lên RequestAddStat
-local STAT_LABELS = { ["Demon Fruit"] = "Blox Fruits" }                    -- tên hiển thị trong menu
-local STAT_INTERVAL = 1          -- Auto Stat: chu kỳ kiểm tra điểm còn lại (giây)
-
--- Auto Level: { level tối thiểu, tên quest (Table) }, xếp tăng dần theo level.
--- Script chọn quest cuối cùng có level tối thiểu <= level hiện tại; nếu server từ chối
--- thì thử quest thấp hơn kế tiếp (tối đa LEVEL_TRIES quest). Bảng viết từ trí nhớ: sửa cho đúng game của bạn.
-local LEVEL_QUESTS = {
-	{ 0,   "BanditQuest1" },
-	{ 15,  "JungleQuest" },
-	{ 30,  "BuggyQuest1" },
-	{ 60,  "DesertQuest" },
-	{ 90,  "SnowQuest" },
-	{ 120, "MarineQuest2" },
-	{ 150, "SkyQuest" },
-	{ 190, "PrisonerQuest" },
-	{ 225, "ColosseumQuest" },
-	{ 300, "MagmaQuest" },
-	{ 375, "FishmanQuest" },
-	{ 450, "SkyExp1Quest" },
-	{ 525, "SkyExp2Quest" },
-	{ 625, "FountainQuest" },
-}
-local LEVEL_TRIES = 3               -- Auto Level: số quest thử tối đa khi server từ chối
-local LEVEL_CHECK = 1               -- Auto Level: chu kỳ đọc level (giây)
-
--- ==========================================
-
--- ảnh nút mở menu (JPEG 128x128 mã hoá base64)
-local FAB_IMAGE_B64 = table.concat({
-	"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d",
-	"Hx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4e",
-	"Hh4eHh4eHh7/wAARCACAAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF",
-	"BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW",
-	"V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi",
-	"4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAEC",
-	"AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm",
-	"Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq",
-	"8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5rWTA+Y89zSCYc+lQseRnBGK7f4U+AL3xrfOWb7NpsGPOmx1/2V9TTlTS1ZtFPZHOaTYa",
-	"hq1wLbS7GW4lI5Ea5xXqHhP4Ja1fRJPq99FYIesYG569g8MeGdO0OwWw0W0SCNfvykfNIfUmtU/aLcYHPvXJN9jrhRSWpw+nfBTw",
-	"vAo+03F1dH1LBR+lXD8IfCu8lEmUHtu/rXYWuoRD5ZnOa0IZopACjhhXM+ZGyhFaWPHPE3wUhEbzaBdOzkf6mTnP0NcDB4el0vWD",
-	"4e8UWj2S3fyxTOuBG/8ACwPcetfVlpJGlwu8jrXQeKPB3hrxz4dW0vYoZWUfup0xvib6/wBK83HYqVBKUloTUhGx8F+L/DWpeHdW",
-	"k0zUYykifMjY4dezA9wa3/ht8Mn8Y6Tc6pca1b6bbW8mwmRc817x4n8GQa34fvfCHii4t7XXdEiL6fqEpCrcQdsn9K8X8DeK7Pwv",
-	"4e1vS7yWIv5pMKshdJG9uxGal1cVWoSjQXvq2vl3Kw1OjKp+8ehA3wQ8SSa5eWMF3Zm1ttp+1O+1GDDINYF38LvE8fi+TwzBapdX",
-	"aIJC0ZygU9Dmu48GfFaOWLVR4maMiZVMcYU7SFHCjFa2ieONLi1LXr3TNWjhurgRlZ7nnCgcgfT0rF1M1pSalG+mmmlztjhMHVip",
-	"RlbU8R1Pwnr1hr82hvpszXsXLRxqWOPXjtWLJb3EQYPEy4OOR3r6Y8GazY6x4vl8ZxXReVIzbSIVxuUD7/41evtS0C78J6faS6fp",
-	"T2ZZTdNJhXU7vz5Na/2niqbUZUW9r77ieURlHmjPTofOWgWmnXNmkFzBm4mm2NIc/ulPRvzrG1GzudI1aS1lzHPBJ1Ht0Ir6Nh8V",
-	"aR4c0vxHZR6RpbxwkSQCFQc+YOmT6V4r4pZNa0mLWsBLyFxBcoerD+Bh+HFexhcTiK91OnyqNjy8Tg40NU7tlfw5pNzresW9jbgl",
-	"pSAxxwozya+u/BOhwaLoFvpdhGqIijcR/Ee5NeN/BHQRb239rTDMsvCZ7LX0DohRdm4jAFehial3ZGlOnyq7NGGBY41QAYAqO6jD",
-	"IQBirJ9e1MYbge9cyKbZzVxYb3JTOfSssXsEEM08k5t44WKuZPl5HpmvPfHHjjXF8TSpaSvZpauUCDvj19a3PHrXOs/Cy21SZg0x",
-	"CSSFRjPOKTpkKte6RWT4kabF4jMphnki2+X527t/u17H8GH06303UL7TL6a8t7l/N8tmyIz6D0r5Ij6ZPWvcP2ULuc+IdQ01t5tZ",
-	"ogx/ugivPzfD+0wsox3MqVZyn7xu/tcW8c+h+GNTaMxme78iXBxuTrg+1eI61/Z11c2Onz2EIthKWygwMAcA19K/tTaLJ4g8AWem",
-	"6NC893b3KyReXztwO9fM9h8N/HuoahDEUWJ92R5gIXPTBPavp+F85y7LMM8PidZaf8E6KXMouVtCGJvC6XlwI7KJI12huONwOaju",
-	"IdFOmXqixiLTOX3AcjnoK6nV/gN8Q49Hn1C8NlGI8ExRPvcgd68z1HStXsJGWSdiQeQUNe9T41yWtVlTpx5kvJI0U21ojsbHXrTT",
-	"buLyrWKGNk8tVVcHAGcn1qg+saTeQyXJsQzTT9+2D1rhL577zhM8h3KPlGOlUftdzHCYUkIBOSK1XEuEUmo0rx+RLrzWh6JqF/ZT",
-	"yXMktpDK2xUG0dvXFcZ47nhnvYmiQREqAyrwDjpWTHeXSxsRKwDHbk96qySSSy7pXLHjk1xZnn9LF0HShT5WzCpUclqfTHgcLDpV",
-	"vGuAFQDArvbLUAgQZ+teZ+ELxDbIM4IGDXVxyZwQelfLT3Oxx0R6ZZzCe3Vx6Uy7ineWF4bjylRsuuM7x6Vw03is6HodzdSAOYUy",
-	"qnuewrnfCPxYudS19bbUYoooJvlj2/wt2zSSOapLldix8Qx4Di12VdTinW+bDSGHPP1rV0fWvC3iPRm8PWbeXGI9ixONpI9q8o+I",
-	"Jvn8WXst9GY3dyVB6be2KZ4H068vvEEDWsjQrCfMlmHARR1pSjpc541Hz2sdvdfCmCO8SWLUmFmDmRWX5gPQV638L/DItRstI/sV",
-	"kQFwB88v1NV/D9uby1XUrlG+z5xbow/1mP4jXVaNqMVpK13fTpFbwqTjoBXnYmFRwudcVFX5UdlPZ2VrZFp9ixxrlmc4AHrXgPjj",
-	"406Fb6vc6V4YljmkHyTTj7g57eteY/tK/H298TTz+F/C8z2+lRsUnnQ4M57gH+7XiPh1mt7gTThlRhgE9zXBg8mhKsq9Z69ERCrK",
-	"L7n6F/Cbxdb+LPD4jldXu4RtlH94etcF8Y/hvtmk1PTLXzIZMmRFH3D6/SvMfgP4gudG1u3u45i0JIV1H8SnrX19bvb6lYLKm2SK",
-	"VcjPoa8bN8C8DivbYY25+SXOtmfAXi3w5JalmKEEe1cHfWvlu2VAb1r7O+MXw6d0kvNOhUwHmRe6n/CvnHxJ4UmWZ1aBlKn0r3cp",
-	"zSGJp3b16o1nSVRc0Dy2UEpjPfoKhC4P0IrpL7R5YsnyioDYzTNP8OanqVwsWn6fcXTscYijLV7Lr04x5pOyOGUGjtvC2rBfLYP2",
-	"5r0XT9TjkiU7hmvB9Nu3t3BXP+0K6zTNfIQYbNepi8HKnK62O2Mro9R1C0s9Tsp7eYuUnxuw3Qjpiue0DwdZadqi3k92ZUjbdGnT",
-	"865+bxDK9uYluHibOQy9ayvGHiC7ms4RbzSAg/vChxmuFQZFSEbXseua/baV4iliW7dQ8fAZHwcUzQLbTJ/FWneB/DSuWvZw17MT",
-	"kiNeSM184nXL+OcPb3EqyZ4O416b8DvHsPgrxU3iTV7W4udsJV3SMnGevNDSXxMyg+dNqOp9yz6Bp62ENsqqkNumOPQV88fHCHxV",
-	"4imPhbwTYXLxSn/SblQQu3+6DUvif9qPwtc6VJDp9ne73X5lYAZ9s9hWJ4N+MnxB8dakuleEtFtrS3QfvZghKxr6k+tebmNTEKK+",
-	"rpfMworpJnmVv8MrfQNOk1HUUbULy3uDDPaIDhMdye1VfEugQ3umamtk8Je0hF0ixjjjG5R9Af0r6P0mOz0nWJLXWE84X8bfbGC5",
-	"LuepryDWbEaJ4v1KNrOS3sri2m8kuMb1KHnFcWHqzbU57n0M6EY0nBLdbnm3w215rC9j8yQ+WWAxnpX2d8G/FSzQJplyWAcAxFjx",
-	"n0r4M8Pg/bThGZQxAx69q9s8EatqUV9CDdyAxbSoU8DFdmZ0oVI6nhYaV4uEj7WureOeJkdQwIwQR1rzTxn8NrLUpC9iyQuT8yEg",
-	"AV2ng7WH1Hw3BfXSGJgnzlhjOO9eUWfxGV/GmqQySBbO6cpBI3PlsOAfoa+Rw+Gg6/NF2a3sbYeFW7UOhd0b4I+GoZftGuSm+IO4",
-	"Qqdqfj61z/xP+JHhL4eWcmleFdOsmvgNuIUG2M+5711VxrN84YGRTng4HWuI8Q+FPDmq7mvNKtyzcllGDmqeCVWvzYiblFdNjvhg",
-	"qktW9T5TlAWdMMo4pZZGhZWVsA9aJ428xJAucDmnSIssY4OBzX7oqfuo5eURr948O2Dgcc08Xu8bi2N341i6hK5kKEYC9PpT7J/N",
-	"jMWcOvK+/tXg4r3pOEFZmVHEx9ryy2OhsYNPaYMYgzepFeueB5dP1HRX0m6hiPy7SNoG5TXiFpcmNwG4rrdD1WSCWOaGTY69Dmvl",
-	"8VTm3aW59PhlBKyR3GjfATS73XxPdavJHpzPu8lE+bGema+s/A3hzwt4W8NLpvh+1gtoFT5iuNzH1J7mvnbwf4sjv4FQzCO4TqpP",
-	"X6V3WneIJoVKmYgN71xe3ntI48TlcZvmhoS6spm8X4ADRoDgn61ifGPQ21e0smtQPtKo0I+jYH8s1sXWrWVsRcORJI33VHJY+lbH",
-	"hLT59b122ubsBIYGEhXsT2Fb4ehdOrU0ijlxuI9nFQ6nn3iH4VeFvD3w0F1cKLC9VN8khGTK+PlT2yau/A34YSlE8ReJUNta8NBb",
-	"SHBYdi3oK9e8evoFhHNrviS7jGmWYEnkuu5dy9Gx3PpXyN8dPinqnjW9lOi317ZaPEMRQI5TzMfxNj+VeTgsPis6qyw+CdoLVzf5",
-	"I8mN9WfS3xW8eaNpmgXGjaVf28l86eWIoWB8tT346V8+PK2M5JPrXnvwylQw3crzPJcNINxdsnFds0y7eDShlKy6Tpptvq2e3gIr",
-	"2Sl3PQvA3iVrqE6fdyZmj+4T/EtdHPNkE57V4gLyS0ukuIHKuhyCK9I0HW01XTlmVgJBxIvoa0lS6np0op6HzepLquzgjg02QNG5",
-	"Xor9PrUrLtkUrgZ601wzyGPjGMjIr9tVPS54LWhi3u6WXYU2ugwfeqinaCwYhgeK1LuKVJzNIUIHocGs2YB2Z1456V8ti4OM2+p4",
-	"lWNpGjDeWtyirODFIBy46GpIbxLdvluFZQaxijBd2Dj1pAOelctaftVapFX7m9LMK9NWTOvtfE0VsQytJuHQrxXoXw98TXniC5Wx",
-	"iu7h5mOFhVdzEevsK8r8E6CfEWuR6cLhYARkuwr6hf4bpoS+HNa8JWaw3VvIv9ozxvt3wAfNx3rhnhqVOPtJR0N/7VxUl8Whr+GP",
-	"C16l4st+2X/5Zxk5P4+ldjq3iS18ILZafDA11qV82yCIHGT9a5zVPir4QsWaHQ0fULvoQgySfSsC/wDBXjH4honiOXUf7Hvrc+Zp",
-	"8fVVHo1efmFFYxezk7R7L9Tn9pK/MztvA+dauvFEfinFxcsAj2spysSY4AFfHnjI29h4hvbWxQR2yTuEXrhc9K948FazqHgfX/Ee",
-	"keIWbVdVniMkl3A+UUBCTnPpXzhrl79v1Se57O7MPxNelkf+yRnCGmyBVHqxmjXx0vVxIrYhk4au7W/DchuK82uE3Q+45FbnhzUP",
-	"OtxbyN+8Tp7ipzOgqn7xLU9DLcTyy5Hszq5boMOtV08S3miPuspAJH4IYZGPpVRn2gsTgAZNYLF729JHIzxXkQpp7nvNtbFwfMvG",
-	"agvX8mMSt296nGQOMYrH1m2vp3DfL5SdAGr9exblRg5QR4dWo4x03KN1LHNJvIdXz13Z/SoHuXA+aONwOhAxSH5WxICtKqxsfvV8",
-	"fUqTk3fc8eTbepJHcQTxMsoMTAdhwaa6xrjZIH47VLZeTDKRIgaNxtY9x71HLaGO7ES4O4/K3Yg1jObkrNfMTXMtSSxu5rO5Se3l",
-	"eN1OcqcGvTvEXxm1+60TT9P0m8nsxEjR3H/TQEYryqaNoZWjccqcGlxnFTD4XHoxJW0O58M6ykEgHCljkleDn619bfB/WkPwzWU7",
-	"iyOUDM2SSemK+GbV2jcYNfR/7NXiGLUJ4dDupiCj70Qt8pPTNcGJpRpyjUtp1OmMueLizsP2kbbRNG+FjX7xLBrF/MBDInDvxhsn",
-	"uMV8iCvYf2rvGq+IvHn9i2b50/Rl+zpg8PJ/Ef6V49Gc1204Jarqc6uOHIqrG72t4sqnGDn8KtpjOKbNErjGOe1aOKloy7tO6Ogv",
-	"bpW0zzEOfMAxUeheWkiOcZzXNfaLiNPIDEqp4B7VLHfzwgcV5U8DJXSPbpZpCy5kaurNNFBugcLu6n0rClmuHPzyMfxq/rdyJGVV",
-	"B2gZ+prMG89FP5V9TmuNVer7j0R41espS0Y1txPINOWDIzjH0qe3jLSASZVSeTitiOTT4gEQPgd9vWvK50nqZRcW9WZYSBo1XLRu",
-	"B1PINMnDrGEl6j7jDpWncmxkHyEg/wC0hFZ8rFAUCMyelOShumNuK6jLiQXECu3+tQYY/wB4VDGflxTTlWygfHcEUi7h0U/lWaaR",
-	"PMu5OpIYH3rc0HW7vQb1dRspTHMg+Ug96wUDN2NSuS+F2khfanLlkrMalbqS3VzLeXct1cOXlmcu7HuTSRmocEEcH8qlWqVkguiV",
-	"OOaWRwiFz26U1OlMuCGCx++TVQa3HdDYVH3yMs1PcLjkUEgCoTvlbaoOKhsnmR//2Q=="
-})
-
--- ghi ảnh ra file rồi lấy asset; trả về nil nếu executor không hỗ trợ
-local function loadFabImage()
-	local getAsset = getcustomasset or getsynasset
-	if not (getAsset and writefile) then return nil end
-	local ok, asset = pcall(function()
-		local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-		local out, acc, bits = {}, 0, 0
-		for c in FAB_IMAGE_B64:gmatch("[%w%+/]") do
-			acc = acc * 64 + chars:find(c, 1, true) - 1
-			bits = bits + 6
-			if bits >= 8 then
-				bits = bits - 8
-				out[#out + 1] = string.char(math.floor(acc / 2 ^ bits) % 256)
-				acc = acc % 2 ^ bits
-			end
-		end
-		writefile("MinhDz_menu.jpg", table.concat(out))
-		return getAsset("MinhDz_menu.jpg")
-	end)
-	return ok and asset or nil
-end
-
--- ================= STATE =================
-local farming, aura, legitAttack, autoChest = false, false, false, false
-local farmMode = "level"          -- đang chạy: level | near | candy | mas_level | mas_near | mas_best
-local mainFarmMode = "level"      -- chế độ chọn ở tab Main
-local attackMode = "fast"          -- "fast" (gửi remote) | "super" (gửi remote, đổi 2 vũ khí liên tục) | "legit" (click)
-local speedOn = false
-local farmHeight = 9             -- chỉnh trong menu
-local attackDelay = 0.3          -- chỉnh trong menu
-local speedValue = 50
-
-local kills = 0
-local target = nil
-local selectedName = nil              -- quái đã chọn (hoặc tự xác định từ quest)
-local targetSource = nil              -- GUI / data / tên quest (khi tự xác định)
-local selectedWeapon = "Combat"       -- vũ khí đã chọn
-local learnedNumber = {}              -- [Table] = Number lấy từ script đã thấy
-local questNeed = KILLS_FOR_QUEST
-local questSource = "default"
-local guiSeen = 0
-local probedNum = {}               -- [bảng quest] = Number cao nhất dò được khi bật Auto Quest
-local questCD = 1.2                -- giãn nhịp nhận quest (tăng khi server chưa nhận)
-local bossInfo = nil              -- {tbl, name}: bảng quest có Number boss (mọi quest, không riêng Auto Level)
-local numOverride = {}             -- [bảng quest] = Number tạm dùng khi boss vắng
-local bossHoldUntil = 0
-local forceAbandon = false          -- lần nhận quest kế tiếp phải hủy quest cũ trước
-local bossMissingSince = nil
-local lastBossCheck = 0
-local lastInfo = nil               -- lần cuối còn thấy GUI quest
-local lastAutoQuest = 0
-
-local Level = {                         -- Auto Level (farm theo level)
-	mode = false,                        -- đang bật Auto Level
-	cur = nil,                           -- level đọc được từ GUI
-	picked = nil,                        -- level đã dùng để chọn quest
-	tbl = nil,                           -- quest đang dùng theo level
-	note = nil,                          -- ghi chú lỗi hiện trên status
-	retryAt = 0,                         -- chưa thử chọn lại trước thời điểm này (sau khi thất bại)
-	label = nil,                         -- TextLabel level đã tìm thấy (đỡ quét lại toàn bộ GUI)
-}
-
-local chestFound, chestCollected = 0, 0
-local chestInfo = ""
-
-local Stat = {                      -- tab Stats (cộng điểm)
-	selected = {},                   -- [tên stat] = true
-	skip = {},                       -- [tên stat] = thời điểm hết bỏ qua (stat không nhận điểm, có thể đã max)
-	auto = false,
-	amount = 1,                      -- số điểm cho nút Add Points
-	pointsLabel = nil,
-	lastScan = 0,
-	notify = function() end,         -- gán lại khi dựng GUI
-}
-
-local gui = nil
-
--- cầu nối sang giao diện (gán lại khi dựng GUI)
-local ui = {
-	updateStatus = function() end,
-	refreshList = function() end,
-	setChestLabel = function() end,
-	miscInfo = function() end,
-	playerChanged = function() end,
-}
-
--- bật/tắt đòn đánh theo Attack Mode
-local function setAttackFlags(on)
-	aura = on and (attackMode == "fast" or attackMode == "super") -- super cũng gửi remote, khác ở cách đổi vũ khí
-	legitAttack = on and attackMode == "legit"
-end
-
--- ================= LANGUAGE (English mặc định, có Tiếng Việt) =================
--- Toàn bộ chữ trong code viết bằng tiếng Anh; khi chọn Tiếng Việt thì dịch qua 2 bảng dưới đây:
---   VI_EXACT: nhãn (khớp nguyên chuỗi)    VI_FRAG: thông báo (thay từng cụm, cụm dài thay trước)
-local LANG = "en"
-local langHooks = {}                 -- hàm chạy lại khi đổi ngôn ngữ
-
-local VI_EXACT = {
-	["Shop"] = "Cửa hàng", ["Roll Candy"] = "Quay Candy", ["Tap an item to buy it from anywhere."] = "Bấm vào món để mua từ xa.",
-	["Auto set Mastery (all tools)"] = "Tự chỉnh Mastery (mọi tool)", ["Auto Mastery on: keeping every tool at max"] = "Auto Mastery bật: giữ mọi tool ở mức tối đa", ["Auto Mastery off"] = "Auto Mastery đã tắt", ["Settings saving off"] = "Đã tắt lưu cài đặt",
-	["Save settings"] = "Lưu cài đặt", ["Save now"] = "Lưu ngay", ["Settings are saved and restored after changing server"] = "Đã bật lưu cài đặt, tự nạp lại khi qua server khác",
-	["Set 600"] = "Đặt 600", ["Set 600 (all tools)"] = "Đặt 600 (mọi tool)", ["Auto set 600 (all tools)"] = "Tự đặt 600 (mọi tool)",
-	["Auto Mastery on: keeping every tool at 600"] = "Auto Mastery bật: giữ mọi tool ở 600",
-	["Fruit Mastery Farm"] = "Farm Mastery trái", ["Fruit"] = "Trái", ["Mastery Mode"] = "Chế độ", ["Start Mastery Farm"] = "Bắt đầu farm Mastery",
-	["searching monsters (visiting spawn points)..."] = "đang tìm quái (đi qua các điểm spawn)...",
-	["no spawn points found for this mode"] = "không tìm thấy điểm spawn cho chế độ này",
-	["cannot read your level"] = "không đọc được level của bạn", ["cannot read monster levels"] = "không đọc được level quái",
-	["Fountain City island not found"] = "không tìm thấy đảo Fountain City", ["teleporting to Fountain City..."] = "đang TP tới Fountain City...",
-	["Aim"] = "Aim", ["Aim Skill"] = "Aim skill", ["Aim FOV"] = "Aim FOV", ["Aim distance"] = "Khoảng cách aim", ["Aim prediction"] = "Đón đầu (giây)", ["Aim Mode"] = "Chế độ aim", ["Monster"] = "Quái", ["Player"] = "Người chơi",
-	["Record skills"] = "Ghi skill", ["Clear skills"] = "Xóa skill đã ghi",
-	["Skill not firing? Turn on Record skills, use each skill once yourself, then turn it off. Farm will call those skills directly."] = "Skill không ra? Bật Ghi skill, tự dùng mỗi skill 1 lần rồi tắt. Farm sẽ gọi thẳng các skill đó.",
-	["pick a Fruit first"] = "hãy chọn Fruit trước", ["waiting for respawn..."] = "đang chờ hồi sinh...", ["no target yet"] = "chưa có target",
-	["no skill key selected"] = "chưa chọn phím skill", ["no way to press keys: use Record skills"] = "không bấm được phím: hãy dùng Ghi skill",
-	["Mastery"] = "Mastery", ["Tool"] = "Vũ khí", ["Value"] = "Giá trị", ["Apply value"] = "Áp dụng", ["Set to max"] = "Đặt tối đa", ["Refresh"] = "Làm mới",
-	["Pick a tool first"] = "Hãy chọn tool trước", ["Enter a number first"] = "Hãy nhập số trước",
-	["No Mastery file found for this tool"] = "Không tìm thấy file Mastery của tool này",
-	["Main"] = "Chính", ["Visual"] = "Hiển thị", ["Player"] = "Người chơi", ["Teleport"] = "Dịch chuyển",
-	["Stats"] = "Chỉ số", ["Misc"] = "Khác", ["Language"] = "Ngôn ngữ", ["Anti AFK"] = "Chống AFK",
-	["Auto Farm Level"] = "Tự cày theo Level", ["Farm"] = "Farm", ["Start Farm"] = "Bắt đầu farm", ["Farm Mode"] = "Chế độ farm",
-	["Mode: Level"] = "Chế độ: Level", ["Mode: Near"] = "Chế độ: Near (500 stud, hết thì quét cả đảo)", ["Mode: Candy"] = "Chế độ: Candy (quái dưới Lv 100)",
-	["island sweep: moving to the remaining monsters"] = "quét đảo: tới chỗ quái còn lại", ["island cleared, waiting for monsters to respawn..."] = "đã hết quái trên đảo, chờ hồi sinh...",
-	["waiting for monsters to respawn..."] = "đang chờ quái hồi sinh...",  ["Attack Mode"] = "Chế độ đánh",
-	["Fast Attack"] = "Đánh nhanh", ["Legit Attack"] = "Đánh legit (click)", ["Weapon"] = "Vũ khí",
-	["Super Fast Attack"] = "Siêu đánh nhanh (đổi 2 vũ khí)", ["Weapon 2"] = "Vũ khí 2 (Super)",
-	["Settings"] = "Cài đặt", ["Height"] = "Độ cao", ["Attack delay"] = "Độ trễ đánh", ["Super delay"] = "Độ trễ Super",
-	["ESP"] = "ESP", ["ESP Player"] = "ESP người chơi", ["ESP Chest"] = "ESP rương", ["ESP Enemies"] = "ESP quái",
-	["Fullbright"] = "Sáng toàn bản đồ", ["Lighting"] = "Ánh sáng",
-	["Select player"] = "Chọn người chơi", ["None"] = "Chưa chọn", ["(empty)"] = "(trống)",
-	["Refresh"] = "Làm mới", ["Spectate"] = "Quan sát", ["Instant TP to player"] = "TP tức thời tới người chơi",
-	["Teleport to player"] = "Bay tới người chơi", ["Movement"] = "Di chuyển", ["Walk Speed"] = "Tốc độ chạy",
-	["Speed"] = "Tốc độ", ["Jump Power"] = "Lực nhảy", ["Jump"] = "Nhảy",
-	["Island"] = "Đảo", ["Search island / NPC..."] = "Tìm đảo / NPC...",
-	["Melee"] = "Cận chiến", ["Defense"] = "Phòng thủ", ["Sword"] = "Kiếm", ["Gun"] = "Súng",
-	["Points"] = "Số điểm", ["Add Points"] = "Cộng điểm", ["Add All"] = "Cộng hết", ["Auto Stat"] = "Tự cộng chỉ số",
-	["Select stats to add points to (several = points split evenly)"] = "Chọn chỉ số để cộng điểm (chọn nhiều = chia đều số điểm)",
-	["Auto Chest"] = "Tự lụm rương", ["Auto Execute"] = "Tự chạy script", ["Rejoin"] = "Vào lại server", ["Server Hop"] = "Đổi server",
-	["Script to re-run after teleport, e.g. loadstring(game:HttpGet(\"URL\"))()"]
-		= "Script chạy lại sau teleport, vd: loadstring(game:HttpGet(\"URL\"))() ",
-}
-
-local VI_FRAG = {
-	{ "Anti AFK on: you will not be kicked for idling", "Chống AFK đã bật: không bị kick vì đứng yên" },
-	{ "Anti AFK off", "Chống AFK đã tắt" },
-	{ "candy: no matching spawn points found", "candy: không tìm thấy điểm spawn phù hợp" },
-	{ "candy: farming this island", "candy: đang farm đảo này" },
-	{ "candy: waiting for monsters to load", "candy: đang chờ quái load" },
-	{ "Mastery farm: skills only, no normal attack. Turn off Start Farm to stop.", "Farm Mastery: chỉ dùng skill, không đánh thường. Tắt Start Farm để dừng." },
-	{ "candy: checking the monster field...", "candy: đang kiểm tra bãi quái..." },
-	{ "candy: island empty, moving to the next island", "candy: hết quái, chuyển sang đảo khác" },
-	{ "Target: ", "Mục tiêu: " }, { "nearest", "gần nhất" }, { "Weapon: ", "Vũ khí: " },
-	{ " | boss not spawned", " | boss chưa xuất hiện" }, { "Kills: ", "Đã hạ: " }, { "none", "chưa có" },
-	{ "no quest yet", "chưa có quest" },
-	{ "no quest accepted for Lv. ", "không nhận được quest nào cho Lv. " }, { " (edit LEVEL_QUESTS)", " (sửa LEVEL_QUESTS)" },
-	{ "cannot read level (needs a TextLabel like \"Lv. 123\")", "không đọc được level (cần TextLabel dạng \"Lv. 123\")" },
-	{ "server accepted no Number of ", "server không nhận Number nào của " },
-	{ "Chests: ", "Rương: " }, { " | left ", " | còn " }, { " | collected ", " | đã lụm " },
-	{ "  |  left ", "  |  còn " }, { "  -  collected ", "  -  lụm " },
-	{ "Executor cannot collect chests remotely", "Executor không hỗ trợ lụm rương từ xa" },
-	{ "Auto Execute off (already queued code still runs on the next server change)", "Auto Execute đã tắt (mã đã xếp hàng vẫn chạy ở lần đổi server tới)" },
-	{ "Executor does not support queue_on_teleport", "Executor không hỗ trợ queue_on_teleport" },
-	{ "AUTO_EXECUTE_SCRIPT is empty: paste your script into the code", "AUTO_EXECUTE_SCRIPT đang trống: hãy dán script vào code" },
-	{ "Auto Execute on: script will run again after changing server", "Auto Execute bật: script sẽ chạy lại sau khi đổi server" },
-	{ "Auto Execute failed to queue", "Auto Execute xếp hàng thất bại" },
-	{ "Rejoining...", "Đang rejoin..." }, { "Looking for another server...", "Đang tìm server khác..." },
-	{ "Cannot get the server list (executor lacks HttpGet?)", "Không lấy được danh sách server (executor không hỗ trợ HttpGet?)" },
-	{ "Invalid server data (may be rate limited)", "Dữ liệu server không hợp lệ (có thể bị giới hạn request)" },
-	{ "Switching server (", "Chuyển server (" }, { "No other server found", "Không tìm được server khác" },
-	{ "Remotes.RequestAddStat not found", "Không thấy Remotes.RequestAddStat" },
-	{ "Selected stats are being skipped (server rejects points, may be maxed)", "Các stat đã chọn đang bị bỏ qua (server không nhận điểm, có thể đã max)" },
-	{ "No stat selected, pick some above", "Chưa chọn stat nào, hãy chọn ở trên" },
-	{ "No stat selected", "Chưa chọn stat nào" },
-	{ "Server rejected the points (stat maxed or different stat name?)", "Server không nhận điểm (stat đã max hoặc tên stat khác?)" },
-	{ "No points left to add", "Không còn điểm để cộng" },
-	{ "[X] Cannot read the remaining points", "[X] Không đọc được số điểm còn lại" },
-	{ "Auto Stat: adding all remaining points automatically", "Auto Stat: tự cộng toàn bộ điểm còn lại" },
-	{ "Auto Stat stopped", "Đã tắt Auto Stat" }, { "Points left: ", "Điểm còn lại: " },
-	{ "Island: instant teleport onto the island. NPC: fly there.", "Đảo: TP tức thời lên trên đảo. NPC: bay tới." },
-	{ "No island list found", "Không tìm thấy danh sách đảo" }, { "No NPC list found", "Không tìm thấy danh sách NPC" },
-	{ " (the game may keep it in another folder).", " (game có thể đặt ở thư mục khác)." },
-	{ "Teleported onto island: ", "Đã TP lên đảo: " }, { "Flying to: ", "Đang bay tới: " }, { "Cannot reach: ", "Không bay được tới: " },
-	{ "Queued the script for teleport", "Đã xếp script vào hàng đợi teleport" },
-	{ "[OK] Quest accepted: ", "[OK] Đã nhận quest: " },
-	{ "[X] Failed to accept the quest (check the script / quest name)", "[X] Nhận quest thất bại (xem lại script / tên quest)" },
-	{ "[X] Failed to accept the quest", "[X] Nhận quest thất bại" },
-	{ "Auto Quest: probing Number 1..3 (abandon + switch), then reading the mob from the GUI...", "Auto Quest: đang dò Number 1..3 (hủy + đổi số) rồi đọc quái từ GUI..." },
-	{ " | mob: ", " | quái: " }, { "unknown", "chưa xác định" }, { " | need ", " | cần " },
-	{ "Auto Quest stopped", "Đã tắt Auto Quest" }, { "Auto Farm Level stopped", "Đã tắt Auto Farm Level" },
-	{ "Auto Farm Level: reading the level from the GUI, then picking a quest...", "Auto Farm Level: đang đọc level từ GUI rồi chọn quest..." },
-	{ "Players online: ", "Người chơi đang online: " }, { "Select a player first", "Hãy chọn người chơi trước" },
-	{ "Player has no character yet", "Người chơi chưa có nhân vật" },
-	{ "Teleported to ", "Đã TP tới " }, { "Flying to player: ", "Đang bay tới người chơi: " },
-	{ "Spectating: ", "Đang quan sát: " }, { "Stopped spectating", "Đã dừng quan sát" },
-}
-table.sort(VI_FRAG, function(a, b) return #a[1] > #b[1] end)
-
-local function plainReplace(s, a, b)
-	local out, pos = {}, 1
-	while true do
-		local i, j = s:find(a, pos, true)
-		if not i then break end
-		out[#out + 1] = s:sub(pos, i - 1)
-		out[#out + 1] = b
-		pos = j + 1
-	end
-	out[#out + 1] = s:sub(pos)
-	return table.concat(out)
-end
-
-local function tr(s)
-	if LANG ~= "vi" or type(s) ~= "string" or s == "" then return s end
-	local e = VI_EXACT[s]
-	if e then return e end
-	for _, p in ipairs(VI_FRAG) do
-		if s:find(p[1], 1, true) then s = plainReplace(s, p[1], p[2]) end
-	end
-	return s
-end
-
--- đặt chữ cho obj[prop] và nhớ bản tiếng Anh để dịch lại khi đổi ngôn ngữ
-local i18nObjs = setmetatable({}, { __mode = "k" })
-local function I(obj, prop, en)
-	local t = i18nObjs[obj]
-	if not t then
-		t = {}
-		i18nObjs[obj] = t
-	end
-	t[prop] = en
-	obj[prop] = tr(en)
-end
-
-local function setLang(code)
-	LANG = code
-	for obj, props in pairs(i18nObjs) do
-		for prop, en in pairs(props) do
-			pcall(function() obj[prop] = tr(en) end)
-		end
-	end
-	for _, f in ipairs(langHooks) do pcall(f) end
-end
-
-
--- ================= HELPERS =================
-local function getChar()
-	local char = player.Character
-	if not char then return end
-	local hrp = char:FindFirstChild("HumanoidRootPart")
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hrp and hum and hum.Health > 0 then
-		return char, hrp, hum
-	end
-end
-
-local function ensureEquipped(char, hum)
-	local tool = char:FindFirstChild(selectedWeapon)
-	if tool and tool:IsA("Tool") then return tool end
-	tool = player.Backpack:FindFirstChild(selectedWeapon)
-	if tool and tool:IsA("Tool") then
-		hum:EquipTool(tool)
-		return tool
-	end
-end
-
-local function getRemote(tool)
-	local r = tool:FindFirstChild("Remote")
-	if r and r:IsA("RemoteEvent") then return r end
-	for _, d in ipairs(tool:GetDescendants()) do
-		if d:IsA("RemoteEvent") then return d end
-	end
-end
-
-local argIndex = {}
-local function nextArg(weaponName)
-	local args = WEAPON_ARGS[weaponName] or DEFAULT_ARGS
-	argIndex[weaponName] = ((argIndex[weaponName] or 0) % #args) + 1
-	return args[argIndex[weaponName]]
-end
-
--- ================= QUÁI / VŨ KHÍ =================
-local function getContainer()
-	return workspace:FindFirstChild("Enemies") or workspace
-end
-
-local mobCache, lastScan = {}, 0
-local function scanMobs(force)
-	if not force and os.clock() - lastScan < 0.5 then return mobCache end
-	lastScan = os.clock()
-	local out = {}
-	for _, obj in ipairs(getContainer():GetDescendants()) do
-		if obj:IsA("Humanoid") and obj.Health > 0 then
-			local m = obj.Parent
-			if m and m:IsA("Model") and m:FindFirstChild("HumanoidRootPart")
-				and not Players:GetPlayerFromCharacter(m) then
-				out[#out + 1] = m
-			end
-		end
-	end
-	mobCache = out
-	return out
-end
-
-local function getMobNames() -- dùng để khớp tên quái từ chữ trong GUI quest
-	local names, seen = {}, {}
-	for _, m in ipairs(scanMobs(true)) do
-		if not seen[m.Name] then
-			seen[m.Name] = true
-			names[#names + 1] = m.Name
-		end
-	end
-	table.sort(names)
-	return names
-end
-
-local function getWeaponNames()
-	local names, seen = {}, {}
-	local function add(container)
-		if not container then return end
-		for _, t in ipairs(container:GetChildren()) do
-			if t:IsA("Tool") and not seen[t.Name] then
-				seen[t.Name] = true
-				names[#names + 1] = t.Name
-			end
-		end
-	end
-	add(player.Character)
-	add(player.Backpack)
-	table.sort(names)
-	return names
-end
-
-local function mobKey(n) -- bỏ "[Lv. 5]", số thứ tự... để so đúng tên quái
-	n = n:gsub("%b[]", ""):gsub("%b()", ""):gsub("[Ll][Vv]%.?%s*%d+", ""):gsub("%s*%d+$", "")
-	return (n:gsub("^%s+", ""):gsub("%s+$", ""):lower())
-end
-
--- Chỉ chọn đúng quái của quest, không bao giờ chọn "quái gần nhất"
-local function findTarget(hrp, skip)
-	if not selectedName then return nil end
-	local now = os.clock()
-	local want, best, bestDist = mobKey(selectedName), nil, math.huge
-	for _, m in ipairs(scanMobs()) do
-		local hum = m:FindFirstChildOfClass("Humanoid")
-		local root = m:FindFirstChild("HumanoidRootPart")
-		if hum and hum.Health > 0 and root and mobKey(m.Name) == want
-			and not (skip and skip[m] and skip[m] > now) then
-			local dist = (root.Position - hrp.Position).Magnitude
-			if dist < bestDist then best, bestDist = m, dist end
-		end
-	end
-	return best
-end
-
--- ================= QUEST =================
-local function isShown(obj)
-	local p = obj
-	while p do
-		if p:IsA("GuiObject") and not p.Visible then return false end
-		if p:IsA("ScreenGui") and not p.Enabled then return false end
-		p = p.Parent
-	end
-	return true
-end
-
--- Duyệt các TextLabel đang hiện nằm trong giao diện có tên chứa "quest"
-local function eachQuestLabel(fn)
-	local pg = player:FindFirstChild("PlayerGui")
-	if not pg then return end
-	for _, d in ipairs(pg:GetDescendants()) do
-		if d:IsA("TextLabel") and d.Text ~= "" and not (gui and d:IsDescendantOf(gui)) then
-			local p = d
-			local inQuest = false
-			while p and p ~= pg do
-				if p.Name:lower():find("quest", 1, true) then inQuest = true break end
-				p = p.Parent
-			end
-			if inQuest and isShown(d) then
-				if fn(d) then return end
-			end
-		end
-	end
-end
-
--- ---------- Đọc quest từ GUI (nguồn duy nhất để xác định quái + số lượng) ----------
-local function stripTags(s)
-	return (s:gsub("<[^>]+>", ""))
-end
-
--- Trả về { cur, need, mobText, allText } hoặc nil nếu GUI quest không hiện
-local function readQuestGui()
-	local cur, need, mobText
-	local texts = {}
-	eachQuestLabel(function(d)
-		local t = stripTags(d.Text)
-		texts[#texts + 1] = t
-		if not cur then
-			local c, n = t:match("%((%d+)%s*/%s*(%d+)%)")
-			if not c then c, n = t:match("(%d+)%s*/%s*(%d+)") end
-			if c and n then
-				cur, need, mobText = tonumber(c), tonumber(n), t
-			end
-		end
-	end)
-	if not cur then return nil end
-	return { cur = cur, need = need, mobText = mobText, allText = table.concat(texts, "|") }
-end
-
--- "Chữ ký" quest: toàn bộ chữ trong GUI quest, bỏ phần tiến độ (x/y)
-local function sigOf(info)
-	if not info then return "" end
-	return (info.allText:gsub("%(%d+%s*/%s*%d+%)", ""))
-end
-
-local function questSig()
-	return sigOf(readQuestGui())
-end
-
--- ---------- Đọc level từ TextLabel dạng "Lv. 123" ----------
-local LEVEL_SKIP = { "stat", "quest", "shop", "inventory", "mastery", "skill", "fruit" }
-
-local function inSkippedGui(d, pg)
-	local p = d
-	while p and p ~= pg do
-		local n = p.Name:lower()
-		for _, w in ipairs(LEVEL_SKIP) do
-			if n:find(w, 1, true) then return true end
-		end
-		p = p.Parent
-	end
-	return false
-end
-
--- Tìm số level trong chữ của một label ("Lv. 120", "Lv.120"); bỏ qua dòng có MAX (vd "Melee Lv. 750 MAX")
-local function levelFromText(t)
-	t = stripTags(t)
-	if t:lower():find("max", 1, true) then return nil end
-	return tonumber(t:match("[Ll][Vv]%.?%s*(%d+)"))
-end
-
--- Ưu tiên: label chỉ chứa đúng "Lv. N" (HUD) ngoài các GUI stat/quest/shop; sau đó mới tới label lẫn chữ khác
-function Level.get()
-	local cached = Level.label
-	if cached and cached.Parent then
-		local v = levelFromText(cached.Text)
-		if v then return v end
-	end
-	Level.label = nil
-
-	local pg = player:FindFirstChild("PlayerGui")
-	if not pg then return nil end
-	local best, bestRank, bestLabel = nil, 99, nil
-	for _, d in ipairs(pg:GetDescendants()) do
-		if d:IsA("TextLabel") and d.Text ~= "" and not (gui and d:IsDescendantOf(gui)) then
-			local v = levelFromText(d.Text)
-			if v then
-				local exact = stripTags(d.Text):match("^%s*[Ll][Vv]%.?%s*%d+%s*$") ~= nil
-				local skipped = inSkippedGui(d, pg)
-				local rank = (exact and not skipped and 1) or (not skipped and 2) or (exact and 3) or 4
-				if rank < bestRank then
-					best, bestRank, bestLabel = v, rank, d
-					if rank == 1 then break end
-				end
-			end
-		end
-	end
-	Level.label = bestLabel
-	return best
-end
-
--- "Defeat 8 Bandits (0/8)" -> "Bandits"
-local function mobFromText(t)
-	t = stripTags(t)
-	t = t:gsub("%(%d+%s*/%s*%d+%)", "")
-	t = t:gsub("^%s*[Dd]efeat%s+", "")
-	t = t:gsub("^%d+%s+", "")
-	return (t:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
--- ---------- Điểm spawn quái (để TP tới ngay cả khi quái chưa load) ----------
-local function spawnFolder()
-	local wo = workspace:FindFirstChild("_WorldOrigin")
-	return wo and wo:FindFirstChild("EnemySpawns")
-end
-
-local function cleanSpawnName(n)
-	n = n:gsub("%b[]", "")
-	n = n:gsub("%b()", "")
-	n = n:gsub("[Ll][Vv]%.?%s*%d+", "")
-	n = n:gsub("%s*%d+$", "")
-	return (n:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
-local function getSpawnNames()
-	local out, seen = {}, {}
-	local f = spawnFolder()
-	if f then
-		for _, c in ipairs(f:GetChildren()) do
-			local n = cleanSpawnName(c.Name)
-			if n ~= "" and not seen[n] then
-				seen[n] = true
-				out[#out + 1] = n
-			end
-		end
-	end
-	return out
-end
-
-local spawnCache = { name = nil, cf = nil, t = 0 }
-local function findSpawnFor(name, hrp)
-	if not name or not hrp then return end
-	if spawnCache.name == name and os.clock() - spawnCache.t < 3 then
-		return spawnCache.cf
-	end
-	local f = spawnFolder()
-	if not f then return end
-	local best, bestD
-	for _, s in ipairs(f:GetChildren()) do
-		local cn = cleanSpawnName(s.Name):lower()
-		if cn == mobKey(name) then
-			local pos
-			if s:IsA("BasePart") then pos = s.Position
-			elseif s:IsA("Model") then pos = s:GetPivot().Position end
-			if pos then
-				local d = (pos - hrp.Position).Magnitude
-				if not bestD or d < bestD then best, bestD = pos, d end
-			end
-		end
-	end
-	local cf = best and CFrame.new(best) or nil
-	spawnCache = { name = name, cf = cf, t = os.clock() }
-	return cf
-end
-
--- Tên quái từ chữ trong GUI quest (khớp với quái đang có hoặc điểm spawn)
-local function resolveMobName(text)
-	local raw = mobFromText(text)
-	local want = raw:lower()
-	if want == "" then return nil end
-
-	local pool, seen = {}, {}
-	for _, n in ipairs(getMobNames()) do
-		if not seen[n] then seen[n] = true pool[#pool + 1] = n end
-	end
-	for _, n in ipairs(getSpawnNames()) do
-		if not seen[n] then seen[n] = true pool[#pool + 1] = n end
-	end
-
-	local variants = { want, (want:gsub("men$", "man")), (want:gsub("ves$", "f")) }
-	if #want > 4 and want:sub(-2) == "es" then variants[#variants + 1] = want:sub(1, -3) end
-	if #want > 3 and want:sub(-1) == "s" then variants[#variants + 1] = want:sub(1, -2) end
-
-	for _, v in ipairs(variants) do
-		for _, n in ipairs(pool) do
-			if n:lower() == v then return n end
-		end
-	end
-
-	local best
-	for _, n in ipairs(pool) do
-		local ln = n:lower()
-		if #ln >= 3 then
-			for _, v in ipairs(variants) do
-				if (v:sub(1, #ln + 1) == ln .. " " or v:sub(1, #ln + 2) == ln .. "s ")
-					and (not best or #n > #best) then best = n end
-			end
-		end
-	end
-	if best then return best end
-
-	-- không thấy trong danh sách: dùng luôn tên đọc từ GUI (dạng số ít)
-	if #raw > 3 and raw:sub(-1):lower() == "s" then raw = raw:sub(1, -2) end
-	return raw
-end
-
--- ================= ĐIỀU KHIỂN QUEST =================
-local Quest = { active = false, boss = false, rejected = {}, bossInfo = {}, retryAt = 0, lastGui = 0 }
-
-function Quest.reset()
-	Quest.active, Quest.boss, Quest.tbl, Quest.num = false, false, nil, nil
-	Quest.retryAt, Quest.doneAt, Quest.goneAt = 0, nil, nil
-	selectedName, target, kills = nil, nil, 0
-end
-
-local function invokeQuest(tbl, number)
-	return pcall(function()
-		RS.Remotes.QuestRequest:InvokeServer("StartQuest", { Table = tbl, Number = number })
-	end)
-end
-
-local function abandonQuest()
-	pcall(function() RS.Remotes.QuestRequest:InvokeServer("AbandonQuest") end)
-	local t0 = os.clock()
-	while readQuestGui() and os.clock() - t0 < 1.5 do task.wait(0.1) end
-end
-
-local function takeQuest(tbl, number)
-	if not invokeQuest(tbl, number) then return nil end
-	local t0 = os.clock()
-	repeat
-		task.wait(0.1)
-		local info = readQuestGui()
-		if info then return info end
-	until os.clock() - t0 > 1.5
-end
-
--- model quái/boss đang tồn tại (quái ở xa có thể được game cất trong ReplicatedStorage)
-local function findMobModel(name, spawnedOnly) -- spawnedOnly: chỉ tính model đang ở map (boss chưa spawn có thể nằm trong ReplicatedStorage)
-	local want = mobKey(name)
-	for _, root in ipairs(spawnedOnly and { getContainer() } or { getContainer(), RS }) do
-		for _, m in ipairs(root:GetDescendants()) do
-			if m:IsA("Model") and mobKey(m.Name) == want then
-				local hum = m:FindFirstChildOfClass("Humanoid")
-				if hum and hum.Health > 0 then return m end
-			end
-		end
-	end
-end
-
-local function readLevel()
-	local data = player:FindFirstChild("Data")
-	local v = data and data:FindFirstChild("Level")
-	if v and tonumber(v.Value) then return tonumber(v.Value) end
-	Level.label = nil -- quét lại GUI để không dùng nhãn cũ
-	return Level.get()
-end
-
-local function activate(info, mob, tbl, num, isBoss)
-	selectedName = mob
-	kills, questNeed = info.cur, info.need
-	Quest.tbl, Quest.num, Quest.boss = tbl, num, isBoss
-	Quest.lastGui, Quest.doneAt, Quest.goneAt = os.clock(), nil, nil
-	Quest.active = true
-end
-
-local REJECT_TTL = 30 -- quest bị từ chối ở level này: 30 giây sau thử lại
-local function isRejected(key, lv)
-	local r = Quest.rejected[key]
-	return r and r.lv == lv and os.clock() - r.t < REJECT_TTL
-end
-
--- Nhận quest cao nhất hợp level: thử Number lớn -> nhỏ, không hủy qua lại.
--- Số bị từ chối được nhớ theo level (lên level là thử lại ngay), quest boss chỉ nhận khi boss đã spawn.
-local function acquire(lv)
-	local tried = 0
-	for i = #LEVEL_QUESTS, 1, -1 do
-		local minLv, tbl = LEVEL_QUESTS[i][1], LEVEL_QUESTS[i][2]
-		if minLv <= lv then
-			tried += 1
-			for num = PROBE_MAX, 1, -1 do
-				local key = tbl .. "#" .. num
-				local boss = Quest.bossInfo[key]
-				if not isRejected(key, lv) and not (boss and not findMobModel(boss, true)) then
-					local info = takeQuest(tbl, num)
-					if not Level.mode then return end
-					if not info then
-						Quest.rejected[key] = { lv = lv, t = os.clock() }
-					else
-						local mob = resolveMobName(info.mobText)
-						local isBoss = info.need == 1 and num > 1
-						if isBoss then Quest.bossInfo[key] = mob end
-						if isBoss and not findMobModel(mob, true) then
-							abandonQuest() -- chỉ xảy ra lần đầu gặp quest boss
-						else
-							target = nil
-							activate(info, mob, tbl, num, isBoss)
-							return true
-						end
-					end
-				end
-			end
-			if tried >= LEVEL_TRIES then break end
-		end
-	end
-	return false
-end
-
--- Vừa xong quest: đọc lại level rồi nhận ngay quest hợp nhất (qua đảo mới / boss nếu đủ điều kiện).
--- Nhân vật vẫn đứng farm trong lúc nhận nên không bị ngắt.
-local function nextQuest()
-	task.wait(0.3) -- chờ server cộng EXP / level
-	local lv = readLevel()
-	if not Level.mode then return end
-	if lv then
-		Level.cur = lv
-		acquire(lv)
-	end
-end
-
-local function questStep()
-	local info = readQuestGui()
-	local now = os.clock()
-	if Quest.active then
-		if info then
-			Quest.lastGui, kills, questNeed = now, info.cur, info.need
-			if info.cur >= info.need then
-				Quest.doneAt = Quest.doneAt or now
-				if now - Quest.doneAt > 4 then abandonQuest() end -- GUI kẹt ở N/N
-			end
-			if Quest.boss and info.cur < info.need and not findMobModel(selectedName, true) then
-				Quest.goneAt = Quest.goneAt or now
-				if now - Quest.goneAt > 3 then abandonQuest() end -- người khác đã hạ boss
-			else
-				Quest.goneAt = nil
-			end
-		elseif now - Quest.lastGui > 0.3 then -- xong quest (hoặc mất quest)
-			Quest.active = false
-			nextQuest()
-			if not Quest.active and Level.mode then Quest.reset() end -- vòng sau chọn lại
-		end
-	elseif now >= Quest.retryAt then
-		if info then abandonQuest() end -- quest cũ còn treo (vd lúc vừa bật)
-		local lv = readLevel()
-		if not lv then
-			Level.note = "cannot read level (needs a TextLabel like \"Lv. 123\")"
-			Quest.retryAt = now + 3
-			return
-		end
-		Level.cur, Level.note = lv, nil
-		if not acquire(lv) and Level.mode then
-			Level.note = "no quest accepted for Lv. " .. lv .. " (edit LEVEL_QUESTS)"
-			Quest.retryAt = os.clock() + 8
-		end
-	end
-end
-
-task.spawn(function()
-	while task.wait(0.2) do
-		if Level.mode then
-			local ok, err = pcall(questStep)
-			if not ok then warn("Quest error:", err) end
-			ui.updateStatus()
-		end
-	end
-end)
-
--- ================= TELEPORT (đảo / NPC / điểm spawn quái) =================
-local tpBusy = false
-local tpTween
-
-local function teleportTo(cf, speed)
-	local _, hrp = getChar()
-	if not hrp then return false end
-	if tpTween then tpTween:Cancel() end
-	tpBusy = true
-	local dist = (cf.Position - hrp.Position).Magnitude
-	local t = math.max(dist / (speed or TP_SPEED), 0.1)
-	local tw = TweenService:Create(hrp, TweenInfo.new(t, Enum.EasingStyle.Linear), { CFrame = cf })
-	tpTween = tw
-	tw:Play()
-	task.spawn(function()
-		tw.Completed:Wait()
-		if tpTween == tw then
-			tpBusy = false
-			pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
-		end
-	end)
-	return true
-end
-
-local function pivotOf(o)
-	if o:IsA("BasePart") then return o.CFrame end
-	if o:IsA("Model") then return o:GetPivot() end
-end
-
-local function islandFolder()
-	local wo = workspace:FindFirstChild("_WorldOrigin")
-	return wo and wo:FindFirstChild("Locations")
-end
-
-local function listIslands()
-	local out, seen = {}, {}
-	local f = islandFolder()
-	if f then
-		for _, c in ipairs(f:GetChildren()) do
-			if pivotOf(c) and not seen[c.Name] then
-				seen[c.Name] = true
-				out[#out + 1] = c.Name
-			end
-		end
-	end
-	table.sort(out)
-	return out
-end
-
--- Điểm trên mặt đảo: bắn tia từ trên cao xuống; không trúng gì thì đặt cao ISLAND_HEIGHT
-local function islandTop(pos)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local ignore = {}
-	if player.Character then ignore[#ignore + 1] = player.Character end
-	local en = workspace:FindFirstChild("Enemies")
-	if en then ignore[#ignore + 1] = en end
-	params.FilterDescendantsInstances = ignore
-	local res = workspace:Raycast(pos + Vector3.new(0, ISLAND_RAY_UP, 0),
-		Vector3.new(0, -ISLAND_RAY_UP * 2, 0), params)
-	if res then return res.Position + Vector3.new(0, 10, 0) end
-	return pos + Vector3.new(0, ISLAND_HEIGHT, 0)
-end
-
-local function instantTeleport(cf)
-	local _, hrp = getChar()
-	if not hrp then return false end
-	if tpTween then tpTween:Cancel() end
-	tpBusy = false
-	hrp.CFrame = cf
-	hrp.AssemblyLinearVelocity = Vector3.zero
-	return true
-end
-
-local function tpIsland(name)
-	local f = islandFolder()
-	local o = f and f:FindFirstChild(name)
-	local cf = o and pivotOf(o)
-	if cf then instantTeleport(CFrame.new(islandTop(cf.Position))) end
-end
-
--- ================= CHỌN QUÁI: NEAR / CANDY / MASTERY =================
-local NEAR_RANGE = 500        -- Near: bán kính (stud) quanh chỗ bấm Start
-local CANDY_MAX_LEVEL = 100   -- Candy: chỉ đánh quái dưới level này
-local ISLAND_FALLBACK = 1500  -- không đọc được danh sách đảo: coi 1500 stud là "cả đảo"
-local CLUSTER_RADIUS = 150    -- các điểm spawn gần nhau gộp thành 1 điểm dừng
-local DWELL = 0.8             -- đứng ở mỗi điểm spawn bao lâu (giây) để quái load / hồi sinh
-local Farm = {
-	-- Candy: check = chu kỳ chọn quái (giây), arrive = chờ quái load khi mới tới đảo (không còn quét bãi quái),
-	-- link = gộp điểm spawn cách nhau < link stud thành 1 đảo, mobRadius = quái cách điểm spawn <= mobRadius coi là thuộc đảo,
-	-- respawn = đảo vừa quét xong thì sau bao lâu mới quay lại
-	CANDY = { check = 0.3, dwell = 1.0, arrive = 1.5, link = 600, mobRadius = 400, respawn = 20 },
-	cIslands = nil, cIslandsAt = -99, candy = nil,
-	-- Super Fast Attack: weapon2 = vũ khí thứ 2, superDelay = nghỉ giữa 2 lần đổi+đánh (giây), superEquipWait = chờ server nhận vũ khí
-	weapon2 = nil, superDelay = 0.05, superEquipWait = 0.02, superTurn = 0,
-	-- chống đứng yên: mục tiêu không mất máu sau STUCK giây khi đang đánh (safe zone / bất tử) thì bỏ qua SKIP_FOR giây
-	skip = setmetatable({}, { __mode = "k" }), watch = nil, STUCK = 4, SKIP_FOR = 30, atkNote = nil,
-	origin = nil, note = nil, nextPick = 0, hover = nil,
-	levelByName = {}, spawns = nil, spawnsAt = -99, bestTpAt = -99,
-	wander = { tag = nil, list = {}, idx = 1, untilT = 0, builtAt = -99 },
-}
--- khi không đọc được level của quái, Candy dùng danh sách quái level thấp này
-local CANDY_FALLBACK = { "bandit", "monkey", "gorilla", "brute", "pirate", "desert bandit", "snow bandit" }
-
-local function mobLevel(m)
-	local lv = tonumber(m.Name:match("[Ll][Vv]%.?%s*(%d+)"))
-	if lv then return lv end
-	local hum = m:FindFirstChildOfClass("Humanoid")
-	lv = hum and tonumber(hum.DisplayName:match("[Ll][Vv]%.?%s*(%d+)"))
-	if lv then return lv end
-	lv = tonumber(m:GetAttribute("Level"))
-	if lv then return lv end
-	local v = m:FindFirstChild("Level")
-	return v and v:IsA("ValueBase") and tonumber(v.Value) or nil
-end
-
-local function myLevel()
-	local data = player:FindFirstChild("Data")
-	local v = data and data:FindFirstChild("Level")
-	return (v and tonumber(v.Value)) or Level.get()
-end
-
--- đảo gần nhất với một vị trí (nil nếu game không có danh sách đảo)
-local function nearestIsland(pos)
-	local f = islandFolder()
-	if not f then return nil end
-	local best, bestD
-	for _, c in ipairs(f:GetChildren()) do
-		local cf = pivotOf(c)
-		if cf then
-			local d = (cf.Position - pos).Magnitude
-			if not bestD or d < bestD then best, bestD = c.Name, d end
-		end
-	end
-	return best
-end
-
-local function findFountain()
-	local f = islandFolder()
-	if not f then return nil end
-	for _, c in ipairs(f:GetChildren()) do
-		if c.Name:lower():find("fountain", 1, true) and pivotOf(c) then return c.Name end
-	end
-end
-
--- toàn bộ điểm spawn quái: vị trí, tên quái, level (nếu tên có), đảo
-local function getSpawns()
-	if Farm.spawns and os.clock() - Farm.spawnsAt < 15 then return Farm.spawns end
-	local list, f = {}, spawnFolder()
-	if f then
-		for _, c in ipairs(f:GetChildren()) do
-			local pos
-			if c:IsA("BasePart") then pos = c.Position
-			elseif c:IsA("Model") then pos = c:GetPivot().Position end
-			if pos then
-				list[#list + 1] = {
-					pos = pos, key = mobKey(c.Name), island = nearestIsland(pos),
-					lv = tonumber(c.Name:match("[Ll][Vv]%.?%s*(%d+)")),
-				}
-			end
-		end
-	end
-	Farm.spawns, Farm.spawnsAt = list, os.clock()
-	return list
-end
-
-local function lvOfMob(m) return mobLevel(m) or Farm.levelByName[mobKey(m.Name)] end
-local function lvOfSpawn(sp) return sp.lv or Farm.levelByName[sp.key] end
-
-local function nearestMob(mobs, hrp, accept)
-	local best, bestD
-	local now = os.clock()
-	for _, m in ipairs(mobs) do
-		local root, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChildOfClass("Humanoid")
-		if root and hum and hum.Health > 0 and not (Farm.skip[m] and Farm.skip[m] > now) and accept(m, root) then
-			local d = (root.Position - hrp.Position).Magnitude
-			if not bestD or d < bestD then best, bestD = m, d end
-		end
-	end
-	return best
-end
-
--- Hết quái đang load: lần lượt bay qua các điểm spawn phù hợp (hết vòng thì quay lại từ đầu, không bao giờ kẹt)
-local function wander(pred, hrp, tag)
-	local W = Farm.wander
-	if W.tag ~= tag or os.clock() - W.builtAt > 15 then
-		local pts = {}
-		for _, sp in ipairs(getSpawns()) do
-			if pred(sp) then
-				local dup = false
-				for _, q in ipairs(pts) do
-					if (q - sp.pos).Magnitude < CLUSTER_RADIUS then dup = true break end
-				end
-				if not dup then pts[#pts + 1] = sp.pos end
-			end
-		end
-		local ordered, cur = {}, hrp.Position -- đi theo thứ tự điểm gần nhất trước
-		while #pts > 0 do
-			local bi, bd = 1, math.huge
-			for i, p in ipairs(pts) do
-				local d = (p - cur).Magnitude
-				if d < bd then bi, bd = i, d end
-			end
-			cur = table.remove(pts, bi)
-			ordered[#ordered + 1] = cur
-		end
-		W.list, W.tag, W.builtAt, W.idx, W.untilT = ordered, tag, os.clock(), 1, 0
-	end
-	if #W.list == 0 then
-		Farm.hover, Farm.note = nil, "no spawn points found for this mode"
-		return
-	end
-	local now = os.clock()
-	if W.untilT == 0 then
-		W.untilT = now + DWELL
-	elseif now >= W.untilT then
-		W.idx = (W.idx % #W.list) + 1
-		W.untilT = now + DWELL
-	end
-	Farm.hover = CFrame.new(W.list[W.idx]) * CFrame.new(0, farmHeight, 0)
-	Farm.note = "searching monsters (visiting spawn points)..."
-end
-
--- Near: 1) quái trong 500 stud quanh tâm  2) hết thì quét cả đảo, dời tâm tới đó  3) sạch đảo thì đi vòng các điểm spawn
-local function pickNear(hrp, mobs)
-	local origin = Farm.origin or hrp.Position
-	local best = nearestMob(mobs, hrp, function(_, r) return (r.Position - origin).Magnitude <= NEAR_RANGE end)
-	if best then return best end
-	local isl = nearestIsland(hrp.Position)
-	local function onIsland(pos)
-		if isl then return nearestIsland(pos) == isl end
-		return (pos - hrp.Position).Magnitude <= ISLAND_FALLBACK
-	end
-	best = nearestMob(mobs, hrp, function(_, r) return onIsland(r.Position) end)
-	if best then
-		Farm.origin = best.HumanoidRootPart.Position -- tâm mới: tiếp tục farm quanh khu này
-		Farm.note = "island sweep: moving to the remaining monsters"
-		return best
-	end
-	wander(function(sp)
-		if isl then return sp.island == isl end
-		return (sp.pos - hrp.Position).Magnitude <= ISLAND_FALLBACK
-	end, hrp, "near:" .. tostring(isl))
-end
-
-local function candyOk(lv, key)
-	if lv then return lv < CANDY_MAX_LEVEL end
-	return table.find(CANDY_FALLBACK, key) ~= nil
-end
-
--- ---------- Candy: farm hết đảo này rồi TP sang đảo khác ----------
--- Gộp các điểm spawn của quái level thấp thành từng "đảo" (điểm nào cách nhau < CANDY.link thì cùng đảo)
-function Farm.candyIslands()
-	if Farm.cIslands and os.clock() - Farm.cIslandsAt < 15 then return Farm.cIslands end
-	local K = Farm.CANDY
-	local pts = {}
-	for _, sp in ipairs(getSpawns()) do
-		if candyOk(lvOfSpawn(sp), sp.key) then pts[#pts + 1] = sp.pos end
-	end
-
-	local groups, seen = {}, {}
-	for i = 1, #pts do
-		if not seen[i] then
-			seen[i] = true
-			local g, stack = { points = {} }, { i }
-			while #stack > 0 do
-				local a = table.remove(stack)
-				g.points[#g.points + 1] = pts[a]
-				for j = 1, #pts do
-					if not seen[j] and (pts[a] - pts[j]).Magnitude < K.link then
-						seen[j] = true
-						stack[#stack + 1] = j
-					end
-				end
-			end
-			groups[#groups + 1] = g
-		end
-	end
-
-	for _, g in ipairs(groups) do
-		local sum = Vector3.zero
-		for _, p in ipairs(g.points) do sum = sum + p end
-		g.center = sum / #g.points
-		g.stops = {} -- điểm dừng: các điểm spawn gần nhau gộp lại
-		for _, p in ipairs(g.points) do
-			local dup = false
-			for _, q in ipairs(g.stops) do
-				if (q - p).Magnitude < CLUSTER_RADIUS then dup = true break end
-			end
-			if not dup then g.stops[#g.stops + 1] = p end
-		end
-		g.name = nearestIsland(g.center) or "area"
-		g.key = g.name .. "@" .. math.floor(g.center.X / 200) .. "," .. math.floor(g.center.Z / 200)
-	end
-	Farm.cIslands, Farm.cIslandsAt = groups, os.clock()
-	return groups
-end
-
--- sắp xếp các điểm dừng: đi theo thứ tự gần nhất trước (tính từ vị trí `from`)
-function Farm.orderStops(stops, from)
-	local pts, out, cur = {}, {}, from
-	for _, p in ipairs(stops) do pts[#pts + 1] = p end
-	while #pts > 0 do
-		local bi, bd = 1, math.huge
-		for i, p in ipairs(pts) do
-			local d = (p - cur).Magnitude
-			if d < bd then bi, bd = i, d end
-		end
-		cur = table.remove(pts, bi)
-		out[#out + 1] = cur
-	end
-	return out
-end
-
-function Farm.inCandyIsland(g, pos)
-	local r = Farm.CANDY.mobRadius
-	for _, p in ipairs(g.points) do
-		if (p - pos).Magnitude <= r then return true end
-	end
-	return false
-end
-
--- vào đảo mới: TP tới điểm dừng đầu tiên, chờ quái load
-function Farm.candyEnter(C, g, from, now)
-	C.key, C.anchor = g.key, g.center
-	C.stops = Farm.orderStops(g.stops, from)
-	C.idx, C.untilT = 1, now + Farm.CANDY.arrive
-	Farm.hover = CFrame.new(C.stops[1]) * CFrame.new(0, farmHeight, 0)
-end
-
-function Farm.pickCandy(hrp, mobs)
-	local K = Farm.CANDY
-	local C = Farm.candy
-	if not C then
-		C = { cleared = {}, lastCheck = 0 }
-		Farm.candy = C
-	end
-	local now = os.clock()
-	local islands = Farm.candyIslands()
-	if #islands == 0 then
-		Farm.note = "candy: no matching spawn points found"
-		return nearestMob(mobs, hrp, function(m) return candyOk(lvOfMob(m), mobKey(m.Name)) end)
-	end
-
-	-- đảo đang farm (nhớ theo key, mất key thì tìm theo vị trí)
-	local cur
-	for _, g in ipairs(islands) do
-		if g.key == C.key then cur = g break end
-	end
-	if not cur and C.anchor then
-		for _, g in ipairs(islands) do
-			if (g.center - C.anchor).Magnitude < K.link then cur = g break end
-		end
-	end
-	if not cur then -- lần đầu: bắt đầu từ đảo gần mình nhất
-		local bd
-		for _, g in ipairs(islands) do
-			local d = (g.center - hrp.Position).Magnitude
-			if not bd or d < bd then cur, bd = g, d end
-		end
-		Farm.candyEnter(C, cur, hrp.Position, now)
-	end
-	C.key, C.anchor = cur.key, cur.center
-
-	-- 1) còn quái level thấp trên đảo này: đánh con gần nhất
-	local best = nearestMob(mobs, hrp, function(m, r)
-		return candyOk(lvOfMob(m), mobKey(m.Name)) and Farm.inCandyIsland(cur, r.Position)
-	end)
-	if best then
-		C.stops = nil -- hết quái thì quét lại bãi quái từ chỗ đang đứng
-		Farm.note = "candy: farming this island"
-		return best
-	end
-
-	-- 2) hết quái trên đảo: KHÔNG quét lại bãi quái. Chỉ chờ quái load khi vừa tới đảo (CANDY.arrive),
-	--    rồi TP thẳng sang đảo khác
-	if now < C.untilT then
-		Farm.note = "candy: waiting for monsters to load"
-		return nil
-	end
-	C.cleared[cur.key] = now
-	local fresh, freshD, oldest, oldestT
-	for _, g in ipairs(islands) do
-		if g.key ~= cur.key then
-			local t = C.cleared[g.key]
-			if not t or now - t > K.respawn then -- chưa farm hoặc đã đủ thời gian hồi sinh: ưu tiên đảo gần nhất
-				local d = (g.center - hrp.Position).Magnitude
-				if not freshD or d < freshD then fresh, freshD = g, d end
-			end
-			local tt = t or -1
-			if not oldestT or tt < oldestT then oldest, oldestT = g, tt end
-		end
-	end
-	Farm.candyEnter(C, fresh or oldest or cur, hrp.Position, now) -- chỉ có 1 đảo thì vào lại đảo đó
-	Farm.note = "candy: island empty, moving to the next island"
-	return nil
-end
-
-local function pickInner(hrp)
-	local mobs = scanMobs()
-	for _, m in ipairs(mobs) do
-		local lv = mobLevel(m)
-		if lv then Farm.levelByName[mobKey(m.Name)] = lv end
-	end
-
-	if farmMode == "near" or farmMode == "mas_near" then return pickNear(hrp, mobs) end
-
-	if farmMode == "candy" then return Farm.pickCandy(hrp, mobs) end
-
-	if farmMode == "mas_level" then -- như Level nhưng không quest: quái level cao nhất mà vẫn <= level của mình
-		local plv = myLevel()
-		if not plv then Farm.note = "cannot read your level" return nil end
-		local want
-		for _, sp in ipairs(getSpawns()) do
-			local lv = lvOfSpawn(sp)
-			if lv and lv <= plv and (not want or lv > want) then want = lv end
-		end
-		for _, lv in pairs(Farm.levelByName) do
-			if lv <= plv and (not want or lv > want) then want = lv end
-		end
-		if not want then Farm.note = "cannot read monster levels" return nil end
-		local best = nearestMob(mobs, hrp, function(m) return lvOfMob(m) == want end)
-		if best then return best end
-		wander(function(sp) return lvOfSpawn(sp) == want end, hrp, "mlevel:" .. want)
-		return nil
-	end
-
-	if farmMode == "mas_best" then -- Fountain City, quái level cao thứ 2 của đảo
-		local fname = findFountain()
-		if not fname then Farm.note = "Fountain City island not found" return nil end
-		if nearestIsland(hrp.Position) ~= fname then
-			if os.clock() - Farm.bestTpAt > 4 then
-				Farm.bestTpAt = os.clock()
-				tpIsland(fname)
-			end
-			Farm.note = "teleporting to Fountain City..."
-			return nil
-		end
-		local seen, levels = {}, {}
-		for _, sp in ipairs(getSpawns()) do
-			local lv = sp.island == fname and lvOfSpawn(sp)
-			if lv and not seen[lv] then
-				seen[lv] = true
-				levels[#levels + 1] = lv
-			end
-		end
-		table.sort(levels, function(x, y) return x > y end)
-		local want = levels[2] or levels[1]
-		if not want then Farm.note = "cannot read monster levels" return nil end
-		local best = nearestMob(mobs, hrp, function(m, r)
-			return lvOfMob(m) == want and nearestIsland(r.Position) == fname
-		end)
-		if best then return best end
-		wander(function(sp) return sp.island == fname and lvOfSpawn(sp) == want end, hrp, "mbest:" .. want)
-		return nil
-	end
-end
-
-local function pickTarget(hrp)
-	local t = pickInner(hrp)
-	if t then Farm.hover, Farm.note = nil, nil end
-	return t
-end
-
--- ================= FARM / ATTACK LOOPS =================
--- Chống đứng yên: đang đánh mà mục tiêu không mất máu quá Farm.STUCK giây (safe zone, quái bất tử...) -> bỏ qua con đó
-function Farm.watchStuck()
-	local t, w = target, Farm.watch
-	local hum = t and t:FindFirstChildOfClass("Humanoid")
-	if not hum or not (aura or legitAttack) or attackMode == "fast" then Farm.watch = nil return end -- Fast Attack: như bản 1, không bỏ qua mục tiêu
-	local now = os.clock()
-	if not w or w.m ~= t then Farm.watch = { m = t, hp = hum.Health, t = now } return end
-	if hum.Health < w.hp then
-		w.hp, w.t = hum.Health, now
-	elseif hum.Health > w.hp then
-		w.hp = hum.Health -- quái hồi máu: không tính là bị đánh
-	elseif now - w.t > Farm.STUCK then
-		Farm.skip[t] = now + Farm.SKIP_FOR
-		Farm.atkNote = "skipped " .. t.Name .. " (took no damage for " .. Farm.STUCK .. "s: safe zone or invulnerable?)"
-		target, Farm.watch = nil, nil
-	end
-end
-
--- Farm: teleport ghim trên đầu quái; chưa có quái thì bay tới điểm spawn của quái đã chọn
-RunService.Heartbeat:Connect(function()
-	if not farming or tpBusy then return end
-	local _, hrp = getChar()
-	if not hrp then return end
-	Farm.watchStuck()
-
-	if farmMode ~= "level" then -- Near / Candy: không cần quest, chọn quái trực tiếp
-		local h = target and target:FindFirstChildOfClass("Humanoid")
-		if not target or not target.Parent or not h or h.Health <= 0 then
-			target = nil
-			if os.clock() >= Farm.nextPick then
-				Farm.nextPick = os.clock() + (farmMode == "candy" and Farm.CANDY.check or 0.25)
-				target = pickTarget(hrp)
-			end
-		end
-		local r = target and target:FindFirstChild("HumanoidRootPart")
-		if r then
-			hrp.CFrame = r.CFrame * CFrame.new(0, farmHeight, 0) * CFrame.Angles(math.rad(-90), 0, 0)
-			hrp.AssemblyLinearVelocity = Vector3.zero
-		elseif Farm.hover then -- hết quái: bay tới điểm spawn kế tiếp, quái load / hồi sinh là đánh tiếp
-			hrp.CFrame = Farm.hover
-			hrp.AssemblyLinearVelocity = Vector3.zero
-		end
-		return
-	end
-	if not selectedName then return end -- giữ farm liên tục lúc nhận quest mới
-
-	local hum = target and target:FindFirstChildOfClass("Humanoid")
-	if not target or not target.Parent or not hum or hum.Health <= 0
-		or mobKey(target.Name) ~= mobKey(selectedName or "") then
-		target = findTarget(hrp, Farm.skip)
-	end
-
-	local root = target and target:FindFirstChild("HumanoidRootPart")
-	if root then
-		hrp.CFrame = root.CFrame * CFrame.new(0, farmHeight, 0) * CFrame.Angles(math.rad(-90), 0, 0)
-		hrp.AssemblyLinearVelocity = Vector3.zero
-	elseif selectedName then
-		local sp = findSpawnFor(selectedName, hrp)
-		if not sp then -- không có điểm spawn: bay tới model quái ở xa
-			local m = findMobModel(selectedName)
-			sp = m and m:GetPivot()
-		end
-		if sp then
-			hrp.CFrame = sp * CFrame.new(0, farmHeight, 0)
-			hrp.AssemblyLinearVelocity = Vector3.zero
-		end
-	end
-end)
-
--- Aura Attack: Fast = gửi event mỗi attackDelay giây (mặc định 0.3s).
--- Super Fast (đã chọn 2 vũ khí) = mỗi vòng đổi sang vũ khí kia rồi đánh ngay, nghỉ Farm.superDelay giây giữa các vòng.
-task.spawn(function()
-	while true do
-		local wait = attackDelay
-		if aura then
-			local char, _, hum = getChar()
-			if char then
-				pcall(function()
-					local tool
-					if attackMode == "super" and Farm.weapon2 and Farm.weapon2 ~= selectedWeapon then
-						local names = { selectedWeapon, Farm.weapon2 }
-						Farm.superTurn = Farm.superTurn % 2 + 1
-						local name = names[Farm.superTurn]
-						tool = char:FindFirstChild(name)
-						if not (tool and tool:IsA("Tool")) then
-							tool = player.Backpack:FindFirstChild(name)
-							if tool and tool:IsA("Tool") then
-								hum:EquipTool(tool)
-								task.wait(Farm.superEquipWait) -- để server nhận vũ khí vừa cầm
-							else
-								tool = nil
-							end
-						end
-						wait = Farm.superDelay
-					else
-						tool = ensureEquipped(char, hum)
-					end
-					local remote = tool and getRemote(tool)
-					if remote then
-						remote:FireServer(nextArg(tool.Name))
-						Farm.atkNote = nil
-					elseif tool then
-						Farm.atkNote = "weapon '" .. tool.Name .. "' has no RemoteEvent (Fast Attack cannot use it, pick another weapon)"
-					else
-						Farm.atkNote = "no weapon found (selected: " .. tostring(selectedWeapon) .. ")"
-					end
-				end)
-			end
-		end
-		task.wait(wait)
-	end
-end)
-
--- Legit Attack: spam click màn hình
-task.spawn(function()
-	while true do
-		if legitAttack then
-			local char, _, hum = getChar()
-			if char then
-				pcall(function()
-					ensureEquipped(char, hum)
-					VirtualUser:CaptureController()
-					VirtualUser:ClickButton1(Vector2.new(0, 0))
-				end)
-			end
-		end
-		task.wait(LEGIT_DELAY)
-	end
-end)
-
--- ================= AUTO CHEST (chạm từ xa tất cả rương) =================
-local CHEST_SET = {}
-for _, n in ipairs(CHEST_NAMES) do CHEST_SET[n] = true end
-
-local hasTouch = type(firetouchinterest) == "function"
-local hasPrompt = type(fireproximityprompt) == "function"
-local hasClick = type(fireclickdetector) == "function"
-
-local chests = {}                       -- [rương] = true (theo dõi bằng sự kiện, không quét liên tục)
-local chestConns = {}
-local chestTried = setmetatable({}, { __mode = "k" })
-
-local function isChest(d)
-	return CHEST_SET[d.Name] and (d:IsA("BasePart") or d:IsA("Model"))
-		and not (d.Parent and d.Parent.Name == d.Name)
-end
-
-local function startChestWatch()
-	chests = {}
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if isChest(d) then chests[d] = true end
-	end
-	chestConns[1] = workspace.DescendantAdded:Connect(function(d)
-		if isChest(d) then chests[d] = true end
-	end)
-	chestConns[2] = workspace.DescendantRemoving:Connect(function(d)
-		if chests[d] then
-			chests[d] = nil
-			chestCollected += 1
-		end
-	end)
-end
-
-local function stopChestWatch()
-	for _, c in ipairs(chestConns) do c:Disconnect() end
-	chestConns = {}
-	chests = {}
-end
-
-local function setAutoChest(on)
-	autoChest = on
-	chestCollected, chestFound, chestInfo = 0, 0, ""
-	if on then startChestWatch() else stopChestWatch() end
-	ui.setChestLabel()
-	ui.updateStatus()
-end
-
-local function handleChestPart(d, hrp)
-	if d:IsA("ProximityPrompt") and hasPrompt then
-		pcall(function()
-			d.MaxActivationDistance = math.huge
-			d.RequiresLineOfSight = false
-			d.HoldDuration = 0
-		end)
-		pcall(fireproximityprompt, d)
-		return true
-	elseif d:IsA("ClickDetector") and hasClick then
-		pcall(fireclickdetector, d)
-		return true
-	elseif d:IsA("TouchTransmitter") and hasTouch then
-		local part = d.Parent
-		if part and part:IsA("BasePart") then
-			pcall(function()
-				firetouchinterest(hrp, part, 0)
-				firetouchinterest(hrp, part, 1)
-			end)
-			return true
-		end
-	end
-	return false
-end
-
-local function collectChest(chest, hrp)
-	local done = handleChestPart(chest, hrp)
-	for _, d in ipairs(chest:GetDescendants()) do
-		if handleChestPart(d, hrp) then done = true end
-	end
-	-- không có tương tác nào -> chạm trực tiếp vào part chính
-	if not done and hasTouch then
-		local part = chest:IsA("BasePart") and chest
-			or (chest:IsA("Model") and (chest.PrimaryPart or chest:FindFirstChildWhichIsA("BasePart", true)))
-		if part then
-			pcall(function()
-				firetouchinterest(hrp, part, 0)
-				firetouchinterest(hrp, part, 1)
-			end)
-		end
-	end
-end
-
-task.spawn(function()
-	while task.wait(CHEST_INTERVAL) do
-		if autoChest then
-			pcall(function()
-				local _, hrp = getChar()
-				local counts, total = {}, 0
-
-				for obj in pairs(chests) do
-					if obj.Parent == nil then
-						chests[obj] = nil
-					else
-						counts[obj.Name] = (counts[obj.Name] or 0) + 1
-						total += 1
-						-- chạm vào TẤT CẢ rương từ xa
-						if hrp and os.clock() - (chestTried[obj] or 0) > 1 then
-							chestTried[obj] = os.clock()
-							collectChest(obj, hrp)
-						end
-					end
-				end
-
-				chestFound = total
-				local parts = {}
-				for _, n in ipairs(CHEST_NAMES) do
-					parts[#parts + 1] = n .. "=" .. (counts[n] or 0)
-				end
-				chestInfo = "Chests: " .. table.concat(parts, ", ")
-					.. " | left " .. total .. " | collected " .. chestCollected
-				if not (hasTouch or hasPrompt or hasClick) then
-					chestInfo = "Executor cannot collect chests remotely"
-				end
-				ui.setChestLabel()
-				ui.updateStatus()
-			end)
-		end
-	end
-end)
-
--- ================= MISC =================
--- Speed
-local origSpeed = nil
-RunService.Heartbeat:Connect(function()
-	if not speedOn then return end
-	local _, _, hum = getChar()
-	if hum then
-		if not origSpeed then origSpeed = hum.WalkSpeed end
-		hum.WalkSpeed = speedValue
-	end
-end)
-
-local function setSpeed(on)
-	speedOn = on
-	if not on then
-		local _, _, hum = getChar()
-		if hum and origSpeed then hum.WalkSpeed = origSpeed end
-		origSpeed = nil
-	end
-end
-
-local function rejoin()
-	ui.miscInfo("Rejoining...")
-	if #Players:GetPlayers() <= 1 then
-		player:Kick("\nRejoining...")
-		task.wait()
-		TeleportService:Teleport(game.PlaceId, player)
-	else
-		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
-	end
-end
-
-local function httpGet(url)
-	local ok, body = pcall(function() return game:HttpGet(url) end)
-	if ok and body then return body end
-	local req = request or http_request or (syn and syn.request)
-	if req then
-		local ok2, res = pcall(req, { Url = url, Method = "GET" })
-		if ok2 and res and res.Body then return res.Body end
-	end
-end
-
-local function serverHop()
-	ui.miscInfo("Looking for another server...")
-	task.spawn(function()
-		local cursor = nil
-		for _ = 1, 5 do
-			local url = string.format(
-				"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
-				game.PlaceId,
-				cursor and ("&cursor=" .. cursor) or ""
-			)
-			local body = httpGet(url)
-			if not body then
-				ui.miscInfo("Cannot get the server list (executor lacks HttpGet?)")
-				return
-			end
-			local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
-			if not ok or type(data) ~= "table" or not data.data then
-				ui.miscInfo("Invalid server data (may be rate limited)")
-				return
-			end
-
-			local candidates = {}
-			for _, sv in ipairs(data.data) do
-				if sv.id ~= game.JobId and sv.playing and sv.maxPlayers
-					and sv.playing < sv.maxPlayers - 1 then
-					candidates[#candidates + 1] = sv
-				end
-			end
-
-			if #candidates > 0 then
-				local sv = candidates[math.random(#candidates)]
-							ui.miscInfo("Switching server (" .. sv.playing .. "/" .. sv.maxPlayers .. ")...")
-				TeleportService:TeleportToPlaceInstance(game.PlaceId, sv.id, player)
-				return
-			end
-
-			cursor = data.nextPageCursor
-			if not cursor then break end
-		end
-		ui.miscInfo("No other server found")
-	end)
-end
-
--- ================= STATS (cộng điểm) =================
--- Điểm còn lại: ưu tiên player.Data.Points, nếu không có thì đọc chữ "Available Points: N" trong GUI game
-function Stat.getPoints()
-	local data = player:FindFirstChild("Data")
-	local p = data and data:FindFirstChild("Points")
-	if p then
-		local ok, v = pcall(function() return tonumber(p.Value) end)
-		if ok and v then return v end
-	end
-
-	local lbl = Stat.pointsLabel
-	if not (lbl and lbl.Parent) then
-		Stat.pointsLabel = nil
-		if os.clock() - Stat.lastScan > 3 then
-			Stat.lastScan = os.clock()
-			local pg = player:FindFirstChild("PlayerGui")
-			if pg then
-				for _, d in ipairs(pg:GetDescendants()) do
-					if d:IsA("TextLabel") and not (gui and d:IsDescendantOf(gui))
-						and d.Text:find("[Aa]vailable%s+[Pp]oints") then
-						Stat.pointsLabel = d
-						break
-					end
-				end
-			end
-		end
-		lbl = Stat.pointsLabel
-	end
-	if lbl then
-		local n = lbl.Text:match("[Aa]vailable%s+[Pp]oints:?%s*(%d+)")
-		if n then return tonumber(n) end
-	end
-	return nil
-end
-
--- Các stat đã chọn và chưa bị bỏ qua
-function Stat.selectedList()
-	local out, now = {}, os.clock()
-	for _, n in ipairs(STAT_NAMES) do
-		if Stat.selected[n] and (Stat.skip[n] or 0) < now then
-			out[#out + 1] = n
-		end
-	end
-	return out
-end
-
--- Chia đều `total` điểm cho các stat đã chọn rồi gửi RequestAddStat:FireServer(tên, số điểm)
-function Stat.apply(total)
-	local rs = RS:FindFirstChild("Remotes")
-	local remote = rs and rs:FindFirstChild("RequestAddStat")
-	if not remote then return false, "Remotes.RequestAddStat not found" end
-
-	local list = Stat.selectedList()
-	if #list == 0 then
-		if next(Stat.selected) then
-			return false, "Selected stats are being skipped (server rejects points, may be maxed)"
-		end
-		return false, "No stat selected"
-	end
-
-	local base = math.floor(total / #list)
-	local rem = total - base * #list
-	local done = {}
-	local before = Stat.getPoints()
-
-	for i, n in ipairs(list) do
-		local amt = base + ((i <= rem) and 1 or 0)
-		if amt > 0 then
-			pcall(function() remote:FireServer(n, amt) end)
-			task.wait(0.2)
-			local after = Stat.getPoints()
-			if before and after and after >= before then
-				-- điểm không giảm: stat này không nhận (đã max?) -> bỏ qua 10 giây, lần sau chia lại cho stat còn lại
-				Stat.skip[n] = os.clock() + 10
-			else
-				done[#done + 1] = (STAT_LABELS[n] or n) .. " +" .. amt
-			end
-			before = after or before
-		end
-	end
-
-	if #done == 0 then
-		return false, "Server rejected the points (stat maxed or different stat name?)"
-	end
-	return true, table.concat(done, ", ")
-end
-
-function Stat.run(total)
-	if total < 1 then
-		Stat.notify("No points left to add", true)
-		return false
-	end
-	local ok, res = Stat.apply(total)
-	Stat.notify((ok and "[OK] " or "[X] ") .. tostring(res), not ok)
-	return ok
-end
-
--- Auto Stat: cộng toàn bộ điểm còn lại, chia đều cho các stat đã chọn
-task.spawn(function()
-	while task.wait(STAT_INTERVAL) do
-		if Stat.auto then
-			local pts = Stat.getPoints()
-			if pts and pts >= 1 then
-				pcall(Stat.run, pts)
-			end
-		end
-	end
-end)
-
--- ================= PLAYER (chọn người chơi, spectate, TP, jump) =================
-local Plr = { selected = nil, spectating = false }
-
-function Plr.list()
-	local out = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= player then out[#out + 1] = p.Name end
-	end
-	table.sort(out)
-	return out
-end
-
-function Plr.get()
-	local p = Plr.selected and Players:FindFirstChild(Plr.selected)
-	if p and p:IsA("Player") then return p end
-end
-
-function Plr.root()
-	local p = Plr.get()
-	local char = p and p.Character
-	return char and char:FindFirstChild("HumanoidRootPart")
-end
-
--- TP tức thời tới sau lưng người chơi đã chọn
-function Plr.tpInstant()
-	local root = Plr.root()
-	if not root then return false end
-	return instantTeleport(root.CFrame * CFrame.new(0, 0, 3))
-end
-
--- bay (tween) tới người chơi đã chọn
-function Plr.tpFly()
-	local root = Plr.root()
-	if not root then return false end
-	return teleportTo(root.CFrame * CFrame.new(0, 0, 3))
-end
-
-function Plr.setSpectate(on)
-	Plr.spectating = on
-	if not on then
-		local cam = workspace.CurrentCamera
-		local _, _, hum = getChar()
-		if cam and hum then cam.CameraSubject = hum end
-	end
-end
-
-task.spawn(function()
-	while task.wait(0.3) do
-		if Plr.spectating then
-			local p = Plr.get()
-			local hum = p and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-			local cam = workspace.CurrentCamera
-			if hum and cam and cam.CameraSubject ~= hum then cam.CameraSubject = hum end
-		end
-	end
-end)
-
-Players.PlayerRemoving:Connect(function(p)
-	if p.Name == Plr.selected then
-		Plr.selected = nil
-		if Plr.spectating then Plr.setSpectate(false) end
-	end
-	task.delay(0.3, function() ui.playerChanged() end)
-end)
-Players.PlayerAdded:Connect(function()
-	task.delay(0.3, function() ui.playerChanged() end)
-end)
-
--- Jump Power
-local jumpOn, jumpValue, origJump = false, 100, nil
-RunService.Heartbeat:Connect(function()
-	if not jumpOn then return end
-	local _, _, hum = getChar()
-	if hum then
-		if not origJump then origJump = { hum.UseJumpPower, hum.JumpPower } end
-		hum.UseJumpPower = true
-		hum.JumpPower = jumpValue
-	end
-end)
-
-local function setJump(on)
-	jumpOn = on
-	if not on then
-		local _, _, hum = getChar()
-		if hum and origJump then
-			hum.UseJumpPower = origJump[1]
-			hum.JumpPower = origJump[2]
-		end
-		origJump = nil
-	end
-end
-
--- ================= VISUAL (ESP + Fullbright) =================
-local Esp = {
-	on = { player = false, chest = false, mob = false },
-	items = {},          -- [đối tượng] = { bb, label, hl }
-	chestList = {},      -- danh sách rương (quét lại mỗi 3 giây)
-	chestScan = 0,
-}
-local ESP_COLORS = {
-	player = Color3.fromRGB(80, 200, 255),
-	chest = Color3.fromRGB(255, 215, 60),
-	mob = Color3.fromRGB(255, 120, 70),
-}
-
-local function espMake(kind, part)
-	local color = ESP_COLORS[kind]
-	local bb = Instance.new("BillboardGui")
-	bb.Name = "ESP"
-	bb.AlwaysOnTop = true
-	bb.Size = UDim2.fromOffset(140, 22)
-	bb.StudsOffset = Vector3.new(0, 2.5, 0)
-	bb.LightInfluence = 0
-	bb.Adornee = part
-	local t = Instance.new("TextLabel")
-	t.BackgroundTransparency = 1
-	t.Size = UDim2.fromScale(1, 1)
-	t.Font = Enum.Font.GothamBold
-	t.TextSize = 12
-	t.TextColor3 = color
-	t.TextStrokeTransparency = 0.3
-	t.Parent = bb
-	bb.Parent = gui
-
-	local hl
-	if kind == "player" and part.Parent then
-		hl = Instance.new("Highlight")
-		hl.FillColor = color
-		hl.OutlineColor = color
-		hl.FillTransparency = 0.75
-		hl.Adornee = part.Parent
-		hl.Parent = gui
-	end
-	return { bb = bb, label = t, hl = hl }
-end
-
-local function espDrop(key)
-	local it = Esp.items[key]
-	if it then
-		pcall(function() it.bb:Destroy() end)
-		if it.hl then pcall(function() it.hl:Destroy() end) end
-		Esp.items[key] = nil
-	end
-end
-
-function Esp.step()
-	if not gui then return end
-	local seen = {}
-	local _, myRoot = getChar()
-
-	local function show(kind, key, part, text)
-		seen[key] = true
-		local it = Esp.items[key]
-		if it and (not it.bb.Parent or it.bb.Adornee ~= part) then
-			espDrop(key)
-			it = nil
-		end
-		if not it then
-			it = espMake(kind, part)
-			Esp.items[key] = it
-		end
-		local dist = myRoot and math.floor((part.Position - myRoot.Position).Magnitude) or 0
-		local label = text .. " [" .. dist .. "m]"
-		if it.label.Text ~= label then it.label.Text = label end
-	end
-
-	if Esp.on.player then
-		for _, p in ipairs(Players:GetPlayers()) do
-			local char = p ~= player and p.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if hrp then show("player", p, hrp, p.Name) end
-		end
-	end
-
-	if Esp.on.mob then
-		for _, m in ipairs(scanMobs()) do
-			local root = m:FindFirstChild("HumanoidRootPart")
-			if root then show("mob", m, root, m.Name) end
-		end
-	end
-
-	if Esp.on.chest then
-		if os.clock() - Esp.chestScan > 3 then
-			Esp.chestScan = os.clock()
-			local list = {}
-			for _, d in ipairs(workspace:GetDescendants()) do
-				if isChest(d) then list[#list + 1] = d end
-			end
-			Esp.chestList = list
-		end
-		for _, c in ipairs(Esp.chestList) do
-			if c.Parent then
-				local part = c:IsA("BasePart") and c or c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart", true)
-				if part then show("chest", c, part, c.Name) end
-			end
-		end
-	end
-
-	for key in pairs(Esp.items) do
-		if not seen[key] then espDrop(key) end
-	end
-end
-
-task.spawn(function()
-	while task.wait(0.25) do
-		pcall(Esp.step)
-	end
-end)
-
--- Fullbright: game hay đặt lại ánh sáng nên áp dụng lại mỗi frame khi đang bật
-local Bright = { on = false, orig = nil }
-RunService.Heartbeat:Connect(function()
-	if not Bright.on then return end
-	if Lighting.Brightness ~= 2 then Lighting.Brightness = 2 end
-	if Lighting.ClockTime ~= 14 then Lighting.ClockTime = 14 end
-	if Lighting.FogEnd ~= 100000 then Lighting.FogEnd = 100000 end
-	if Lighting.GlobalShadows then Lighting.GlobalShadows = false end
-end)
-
-function Bright.set(on)
-	if on and not Bright.orig then
-		Bright.orig = {
-			Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
-			FogEnd = Lighting.FogEnd, GlobalShadows = Lighting.GlobalShadows,
-		}
-	end
-	Bright.on = on
-	if not on and Bright.orig then
-		for k, v in pairs(Bright.orig) do pcall(function() Lighting[k] = v end) end
-		Bright.orig = nil
-	end
-end
-
-
--- ================= HOOK REMOTE DÙNG CHUNG =================
--- Hook __namecall một lần duy nhất: ghi lại lệnh (Shop, skill) và đổi hướng skill (Aim)
-local Hook = { captors = {}, aim = nil }
-
-function Hook.install()
-	if not (hookmetamethod and getnamecallmethod and checkcaller) then return false end
-	local env = getgenv and getgenv() or _G
-	env.MinhDzHook = Hook -- script chạy lại thì hook cũ trỏ sang bản mới, không hook chồng
-	if env.MinhDzHooked then return true end
-	env.MinhDzHooked = true
-	local wrap = newcclosure or function(f) return f end
-
-	local old
-	old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-		local method = getnamecallmethod()
-		if not checkcaller() then
-			local H = env.MinhDzHook
-			if H then
-				if method == "FireServer" or method == "InvokeServer" then
-					local args = table.pack(...)
-					for _, f in ipairs(H.captors) do task.defer(f, self, method, args) end
-					if H.aim then
-						local ok, newArgs = pcall(H.aim, self, args)
-						if setnamecallmethod then setnamecallmethod(method) end
-						if ok and newArgs then
-							return old(self, table.unpack(newArgs, 1, newArgs.n))
-						end
-					end
-				elseif method == "GetMouseLocation" and H.screenPos then
-					local ok, v = pcall(H.screenPos)
-					if ok and v then return v end
-					if setnamecallmethod then setnamecallmethod(method) end
-				end
-			end
-		end
-		return old(self, ...)
-	end))
-
-	-- Mouse.Hit / Mouse.Target: nhiều skill đọc chuột để chọn hướng bắn
-	pcall(function()
-		local mouse = player:GetMouse()
-		local oldIdx
-		oldIdx = hookmetamethod(game, "__index", wrap(function(self, k)
-			if self == mouse and (k == "Hit" or k == "Target") and not checkcaller() then
-				local H = env.MinhDzHook
-				local ok, v = pcall(H and H.mouse or function() end, k)
-				if ok and v ~= nil then return v end
-			end
-			return oldIdx(self, k)
-		end))
-	end)
-	return true
-end
-
--- ================= SHOP (mua từ xa bằng remote có sẵn của game) =================
-local Shop = {
-	items = {
-		{ label = "Geppo", remote = "AbilityTeacherRequest", args = { "Buy", "Geppo" } },
-		{ label = "Buso", remote = "AbilityTeacherRequest", args = { "Buy", "Buso" } },
-		{ label = "Flashstep", remote = "AbilityTeacherRequest", args = { "Buy", "Flashstep" } },
-		{ label = "Roll Candy", remote = "TestingEvent", args = { "CandyFruit", "Buy", 1, 1 } },
-	},
-}
-local SHOP_IGNORE = { QuestRequest = true, RequestAddStat = true }
-
--- trả về (ok, kết quả hoặc lỗi)
-function Shop.buy(it)
-	local folder = RS:FindFirstChild("Remotes")
-	local r = folder and folder:FindFirstChild(it.remote)
-	if not r then return false, "remote '" .. it.remote .. "' not found" end
-	return pcall(function()
-		if r:IsA("RemoteFunction") then
-			return r:InvokeServer(table.unpack(it.args))
-		end
-		r:FireServer(table.unpack(it.args))
-	end)
-end
-
--- ================= MASTERY =================
-local Mastery = { tool = nil }
-
-function Mastery.tools() -- tool đang có (Backpack + đang cầm)
-	local out, seen = {}, {}
-	for _, root in ipairs({ player:FindFirstChild("Backpack"), player.Character }) do
-		if root then
-			for _, t in ipairs(root:GetChildren()) do
-				if t:IsA("Tool") and not seen[t.Name] then
-					seen[t.Name] = true
-					out[#out + 1] = t.Name
-				end
-			end
-		end
-	end
-	table.sort(out)
-	return out
-end
-
--- Tìm các file "Mastery" của tool: Character.MasteryData[tool], Player.MasteryData[tool]
--- và chính tool đó (game có thể đọc ở bất kỳ chỗ nào trong số này)
-function Mastery.find(toolName)
-	local found = {}
-	local function add(entry)
-		local v = entry and entry:FindFirstChild("Mastery")
-		if v and v:IsA("ValueBase") then found[#found + 1] = { v = v, max = entry:FindFirstChild("MaxMastery") } end
-	end
-	for _, owner in ipairs({ player.Character, player }) do
-		local md = owner and owner:FindFirstChild("MasteryData")
-		if md then add(md:FindFirstChild(toolName) or md:FindFirstChild(toolName, true)) end
-	end
-	for _, root in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
-		local t = root and root:FindFirstChild(toolName)
-		if t then add(t) end
-	end
-	return found
-end
-
-local MASTERY_TARGET = 600
-
-function Mastery.set(toolName, amount)
-	local list = Mastery.find(toolName)
-	for _, it in ipairs(list) do pcall(function() it.v.Value = amount end) end
-	return #list
-end
-
-function Mastery.setAll(amount)
-	local n = 0
-	for _, name in ipairs(Mastery.tools()) do n += Mastery.set(name, amount) end
-	return n
-end
-
-Mastery.auto = false
-task.spawn(function() -- giữ Mastery của mọi tool ở 600 (kể cả sau khi chết/hồi sinh)
-	while task.wait(0.5) do
-		if Mastery.auto then pcall(Mastery.setAll, MASTERY_TARGET) end
-	end
-end)
-
--- ---------- Aim: đổi hướng / vị trí trong lệnh skill về phía target ----------
-local Aim = { on = false, mode = "monster", fov = 300, range = 500, lead = 0.15, tr = nil, hrp = nil, toolOn = false, root = nil, charPos = nil, keyAt = -99, scanAt = 0 }
-
-local function aimArgs(args, pos, charPos)
-	local out, changed = { n = args.n }, false
-	for i = 1, args.n do
-		local a = args[i]
-		local t = typeof(a)
-		if t == "Vector3" then
-			if charPos and a.Magnitude < 5 then a = (pos - charPos).Unit else a = pos end -- hướng hay vị trí
-			changed = true
-		elseif t == "CFrame" then
-			if charPos and (a.Position - charPos).Magnitude < 15 then a = CFrame.lookAt(a.Position, pos)
-			else a = CFrame.new(pos) end
-			changed = true
-		end
-		out[i] = a
-	end
-	return changed and out or nil
-end
-
--- Ước lượng vận tốc mục tiêu: lấy lớn nhất trong (vận tốc vật lý, vận tốc đo được từ vị trí, hướng đi đang muốn * WalkSpeed)
--- chỉ tính mặt phẳng ngang (XZ), bỏ qua nhảy
-local function updateTrack(root)
-	local now = os.clock()
-	local tr = Aim.tr
-	if not (tr and tr.root == root) then
-		Aim.tr = { root = root, pos = root.Position, t = now, vel = Vector3.zero, hum = root.Parent:FindFirstChildOfClass("Humanoid") }
-		return
-	end
-	local dt = now - tr.t
-	if dt > 0 then
-		local d = root.Position - tr.pos
-		local raw = Vector3.new(d.X, 0, d.Z) / dt
-		if raw.Magnitude < 150 then tr.vel = tr.vel:Lerp(raw, 0.35) else tr.vel = Vector3.zero end -- nhảy xa = dịch chuyển, bỏ qua
-		tr.pos, tr.t = root.Position, now
-	end
-end
-
-local function targetVelocity()
-	local tr, root = Aim.tr, Aim.root
-	if not (tr and root and tr.root == root) then return Vector3.zero end
-	local pv = root.AssemblyLinearVelocity
-	local best = tr.vel
-	local cands = { Vector3.new(pv.X, 0, pv.Z) }
-	if tr.hum then cands[2] = tr.hum.MoveDirection * tr.hum.WalkSpeed end
-	for _, c in ipairs(cands) do
-		if c.Magnitude > best.Magnitude and c.Magnitude < 150 then best = c end
-	end
-	return best
-end
-
--- vị trí ngắm tính NGAY lúc skill được bắn + đón đầu hướng di chuyển
-local function aimPoint()
-	local root = Aim.root
-	if not (root and root.Parent) then return nil end
-	local pos = root.Position
-	if Aim.charPos then
-		local dist = (pos - Aim.charPos).Magnitude
-		if dist > Aim.range then return nil end
-		local ping = 0
-		pcall(function() ping = player:GetNetworkPing() end)
-		local lead = math.min(0.8, Aim.lead + ping * 2 + dist / 3000) -- bù độ trễ mạng + thời gian đạn bay
-		pos = pos + targetVelocity() * lead
-	end
-	return pos
-end
-
--- xoay người về phía mục tiêu (cho skill dùng hướng nhân vật); không làm khi đang auto farm
-local function faceTarget(pos)
-	local hrp = Aim.hrp
-	if farming or not (hrp and hrp.Parent) then return end
-	local flat = Vector3.new(pos.X, hrp.Position.Y, pos.Z)
-	if (flat - hrp.Position).Magnitude > 1 then hrp.CFrame = CFrame.lookAt(hrp.Position, flat) end
-end
-
-Hook.aim = function(remote, args)
-	if not Aim.on then return nil end
-	local pos = aimPoint()
-	if not pos then return nil end
-	local par = remote.Parent
-	local skill = (par and par.ClassName == "Tool") or (os.clock() - Aim.keyAt < 0.6)
-	if not skill then return nil end
-	faceTarget(pos)
-	return aimArgs(args, pos, Aim.charPos)
-end
-
-Hook.mouse = function(k) -- chỉ khi đang cầm tool
-	if not (Aim.on and Aim.toolOn) then return nil end
-	if k == "Hit" then
-		local pos = aimPoint()
-		return pos and CFrame.new(pos) or nil
-	end
-	return Aim.root
-end
-
-Hook.screenPos = function() -- UIS:GetMouseLocation() trong lúc dùng skill
-	if not (Aim.on and Aim.toolOn) or os.clock() - Aim.keyAt > 0.8 then return nil end
-	local pos, cam = aimPoint(), workspace.CurrentCamera
-	if not (pos and cam) then return nil end
-	local p = cam:WorldToViewportPoint(pos)
-	local inset = game:GetService("GuiService"):GetGuiInset()
-	return Vector2.new(p.X + inset.X, p.Y + inset.Y)
-end
-
-local SKILL_KEYS = { "Z", "X", "C", "V", "F" }
-local KEYCODE = { Z = 0x5A, X = 0x58, C = 0x43, V = 0x56, F = 0x46 }
-UIS.InputBegan:Connect(function(input)
-	local ok, name = pcall(function() return input.KeyCode.Name end)
-	if ok and KEYCODE[name] then
-		Aim.keyAt = os.clock()
-		if Aim.on and Aim.root then
-			local pos = aimPoint()
-			if pos then faceTarget(pos) end
-		end
-	end
-end)
-
-local function aimValid(root, hrpPos, extra) -- còn sống, còn trong tầm
-	if not (root and root.Parent) then return false end
-	local h = root.Parent:FindFirstChildOfClass("Humanoid")
-	if not (h and h.Health > 0) then return false end
-	return (root.Position - hrpPos).Magnitude <= Aim.range * (extra or 1)
-end
-
-RunService.RenderStepped:Connect(function() -- chọn target để aim
-	if not Aim.on then Aim.root = nil return end
-	local char, hrp = getChar()
-	if not hrp then Aim.root, Aim.charPos, Aim.hrp = nil, nil, nil return end
-	Aim.charPos, Aim.hrp = hrp.Position, hrp
-	Aim.toolOn = char:FindFirstChildOfClass("Tool") ~= nil
-	if Aim.root and Aim.root.Parent then updateTrack(Aim.root) end
-
-	if Aim.mode == "monster" then -- đang farm quái nào thì aim quái đó
-		local troot = target and target:FindFirstChild("HumanoidRootPart")
-		if troot and aimValid(troot, Aim.charPos) then Aim.root = troot return end
-	end
-
-	local cam = workspace.CurrentCamera
-	if not cam then Aim.root = nil return end
-	local vs = cam.ViewportSize
-	local cx, cy = vs.X / 2, vs.Y / 2
-	local function crossDist(root)
-		local p, onScreen = cam:WorldToViewportPoint(root.Position)
-		if not onScreen then return nil end
-		return math.sqrt((p.X - cx) ^ 2 + (p.Y - cy) ^ 2)
-	end
-
-	-- giữ mục tiêu cũ nếu còn trong FOV (rộng thêm 20%) và tầm: không bị nhảy qua lại giữa các mục tiêu
-	if Aim.root and aimValid(Aim.root, Aim.charPos, 1.1) then
-		local d = crossDist(Aim.root)
-		if d and d <= Aim.fov * 1.2 then return end
-	end
-	if os.clock() - Aim.scanAt < 0.05 then return end
-	Aim.scanAt = os.clock()
-
-	local candidates
-	if Aim.mode == "player" then
-		candidates = {}
-		for _, pl in ipairs(Players:GetPlayers()) do
-			if pl ~= player and pl.Character then candidates[#candidates + 1] = pl.Character end
-		end
-	else
-		candidates = scanMobs()
-	end
-	local best, bestScore
-	for _, m in ipairs(candidates) do
-		local root = m:FindFirstChild("HumanoidRootPart")
-		if root and aimValid(root, Aim.charPos) then
-			local d = crossDist(root)
-			if d and d <= Aim.fov then
-				-- ưu tiên gần tâm màn hình, hơi ưu tiên mục tiêu gần người
-				local score = d + (root.Position - Aim.charPos).Magnitude * 0.05
-				if not bestScore or score < bestScore then best, bestScore = root, score end
-			end
-		end
-	end
-	Aim.root = best
-end)
-
--- ---------- Farm mastery trái ----------
-local Mas = {
-	on = false, fruit = nil, mode = "level", status = "", recording = false, skills = {},
-	keys = { Z = true, X = true, C = true, V = false, F = false },
-	changed = function() end,
-}
-local VIM = nil
-pcall(function() VIM = game:GetService("VirtualInputManager") end)
-
-local function toolOf(inst)
-	local p = inst
-	while p and p ~= game do
-		if p.ClassName == "Tool" then return p end
-		p = p.Parent
-	end
-end
-
--- ghi lại lệnh skill khi bạn bấm skill thật trong game (dùng khi bấm phím ảo không ăn, vd trên mobile)
-Hook.captors[#Hook.captors + 1] = function(remote, method, args)
-	if not Mas.recording or SHOP_IGNORE[remote.Name] or #Mas.skills >= 12 then return end
-	local tool, path, base = toolOf(remote), {}, nil
-	if tool then base = tool elseif remote:IsDescendantOf(RS) then base = RS else return end
-	local p = remote
-	while p and p ~= base do
-		table.insert(path, 1, p.Name)
-		p = p.Parent
-	end
-	local words = {}
-	for i = 1, args.n do
-		local a, t = args[i], typeof(args[i])
-		words[#words + 1] = (t == "Vector3" or t == "CFrame") and "<pos>" or (t == "Instance" and a.Name) or tostring(a)
-	end
-	local label = (tool and (tool.Name .. "/") or "") .. table.concat(path, "/") .. ": " .. table.concat(words, ", ")
-	for _, e in ipairs(Mas.skills) do
-		if e.label == label then return end
-	end
-	Mas.skills[#Mas.skills + 1] = {
-		label = label, kind = tool and "tool" or "rs", tool = tool and tool.Name, path = path,
-		method = method, args = args, on = true,
-	}
-	Mas.changed()
-end
-
-local function replaySkill(e, root, charPos)
-	local base
-	if e.kind == "tool" then
-		local char = player.Character
-		base = (char and char:FindFirstChild(e.tool)) or player.Backpack:FindFirstChild(e.tool)
-	else
-		base = RS
-	end
-	for _, n in ipairs(e.path) do base = base and base:FindFirstChild(n) end
-	if not base then return end
-	local call = aimArgs(e.args, root.Position, charPos) or e.args
-	local out = { n = call.n }
-	for i = 1, call.n do
-		local a = call[i]
-		if typeof(a) == "Instance" and a:IsA("BasePart") then a = root end
-		out[i] = a
-	end
-	task.spawn(pcall, function()
-		if e.method == "InvokeServer" then base:InvokeServer(table.unpack(out, 1, out.n))
-		else base:FireServer(table.unpack(out, 1, out.n)) end
-	end)
-end
-
-local function pressKey(k)
-	if VIM then
-		VIM:SendKeyEvent(true, Enum.KeyCode[k], false, game)
-		task.wait(0.06)
-		VIM:SendKeyEvent(false, Enum.KeyCode[k], false, game)
-	elseif keypress and keyrelease then
-		keypress(KEYCODE[k])
-		task.wait(0.06)
-		keyrelease(KEYCODE[k])
-	end
-end
-
-task.spawn(function()
-	while task.wait(0.1) do
-		if Mas.on and farming then
-			local char, hrp, hum = getChar()
-			local h = target and target:FindFirstChildOfClass("Humanoid")
-			local troot = target and target:FindFirstChild("HumanoidRootPart")
-			if not Mas.fruit then
-				Mas.status = "pick a Fruit first"
-			elseif not char then
-				Mas.status = "waiting for respawn..."
-			elseif not (h and h.Health > 0 and troot) then
-				Mas.status = "no target yet"
-			else
-				pcall(function()
-					if not char:FindFirstChild(Mas.fruit) then
-						local t = player.Backpack:FindFirstChild(Mas.fruit)
-						if t then hum:EquipTool(t) else Mas.status = "tool '" .. Mas.fruit .. "' not found" end
-					end
-				end)
-				local used = {}
-				for _, e in ipairs(Mas.skills) do
-					if e.on then used[#used + 1] = e end
-				end
-				if #used > 0 then -- dùng skill đã ghi: gọi thẳng remote, không cần bấm phím
-					Mas.status = "replaying " .. #used .. " recorded skill(s)"
-					for _, e in ipairs(used) do
-						if Mas.on and farming then
-							pcall(replaySkill, e, troot, hrp.Position)
-							task.wait(0.25)
-						end
-					end
-				elseif VIM or (keypress and keyrelease) then
-					local names = {}
-					for _, k in ipairs(SKILL_KEYS) do
-						if Mas.keys[k] then names[#names + 1] = k end
-					end
-					Mas.status = #names > 0 and ("pressing " .. table.concat(names, " ")) or "no skill key selected"
-					for _, k in ipairs(names) do
-						if Mas.on and farming then
-							pcall(pressKey, k)
-							task.wait(0.2)
-						end
-					end
-				else
-					Mas.status = "no way to press keys: use Record skills"
-				end
-			end
-		end
-	end
-end)
-
--- ================= GUI =================
-local function buildGui()
-	local parentGui = (gethui and gethui()) or player:WaitForChild("PlayerGui")
-	local old = parentGui:FindFirstChild("AutoFarmGUI")
-	if old then old:Destroy() end
-	local oldBlur = Lighting:FindFirstChild("AutoFarmBlur")
-	if oldBlur then oldBlur:Destroy() end
-
-	-- bảng màu: đen là chủ đạo, đỏ chỉ làm điểm nhấn
-	local C = {
-		bg = Color3.fromRGB(8, 8, 10),
-		panel = Color3.fromRGB(26, 13, 17),
-		panel2 = Color3.fromRGB(40, 18, 25),
-		hover = Color3.fromRGB(66, 24, 34),
-		red = Color3.fromRGB(205, 30, 50),
-		redHi = Color3.fromRGB(240, 70, 90),
-		redDark = Color3.fromRGB(70, 12, 20),
-		text = Color3.fromRGB(235, 235, 235),
-		muted = Color3.fromRGB(140, 140, 150),
-		track = Color3.fromRGB(34, 34, 40),
-		bg2 = Color3.fromRGB(5, 5, 7),
-	}
-
-	local function tw(obj, t, props, style, dir)
-		local tween = TweenService:Create(obj, TweenInfo.new(t,
-			style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
-		tween:Play()
-		return tween
-	end
-
-	local function corner(o, r)
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, r or 6)
-		c.Parent = o
-		return c
-	end
-
-	local function stroke(o, color, th, tr)
-		local s = Instance.new("UIStroke")
-		s.Color = color
-		s.Thickness = th or 1
-		s.Transparency = tr or 0
-		s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		s.Parent = o
-		return s
-	end
-
-	gui = Instance.new("ScreenGui")
-	gui.Name = "AutoFarmGUI"
-	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 999
-	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.Parent = parentGui
-
-	local blur = Instance.new("BlurEffect")
-	blur.Name = "AutoFarmBlur"
-	blur.Size = 0
-	blur.Parent = Lighting
-
-	-- ---------- lưu / nạp cài đặt (qua server khác, mở lại menu) ----------
-	local SAVE_FILE = "MinhDz_settings.json"
-	local NO_SAVE = { ["Record skills"] = true, ["Record purchase"] = true, ["Spectate"] = true, ["Save settings"] = true, ["Start Mastery Farm"] = true }
-	local Save = { enabled = false, loading = false, pending = false, toggles = {}, values = {}, picks = {} }
-
-	function Save.write()
-		if not writefile then return end
-		local data = { enabled = Save.enabled, toggles = {}, values = {}, picks = {} }
-		for k, t in pairs(Save.toggles) do data.toggles[k] = t.on end
-		for k, v in pairs(Save.values) do data.values[k] = v.get() end
-		for k, p in pairs(Save.picks) do
-			local cur = p.get()
-			if cur then data.picks[k] = cur end
-		end
-		pcall(function() writefile(SAVE_FILE, HttpService:JSONEncode(data)) end)
-	end
-
-	function Save.dirty()
-		if Save.loading or not Save.enabled or Save.pending then return end
-		Save.pending = true
-		task.delay(0.5, function()
-			Save.pending = false
-			Save.write()
-		end)
-	end
-
-	function Save.load()
-		if not (readfile and isfile and isfile(SAVE_FILE)) then return end
-		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(SAVE_FILE)) end)
-		if not ok or type(data) ~= "table" or not data.enabled then return end
-		Save.loading = true
-		for k, v in pairs(data.values or {}) do
-			if Save.values[k] then pcall(Save.values[k].set, v) end
-		end
-		for k, v in pairs(data.picks or {}) do
-			if Save.picks[k] then pcall(Save.picks[k].select, v) end
-		end
-		for k, on in pairs(data.toggles or {}) do
-			if on and Save.toggles[k] then pcall(Save.toggles[k].apply, true) end
-		end
-		Save.enabled = true
-		if Save.toggle then Save.toggle.set(true) end
-		Save.loading = false
-	end
-
-	-- ---------- hiệu ứng sáng bóng đỏ đen ----------
-	local function rgbSeq(list)
-		local keys = {}
-		for i, k in ipairs(list) do
-			keys[i] = ColorSequenceKeypoint.new(k[1], Color3.fromRGB(k[2], k[3], k[4]))
-		end
-		return ColorSequence.new(keys)
-	end
-
-	local function loopTween(obj, t, props, delayTime)
-		TweenService:Create(obj, TweenInfo.new(t, Enum.EasingStyle.Linear,
-			Enum.EasingDirection.InOut, -1, false, delayTime or 0), props):Play()
-	end
-
-	-- viền đỏ đen có vệt sáng chạy vòng
-	local function glowBorder(strokeObj, t)
-		strokeObj.Color = Color3.new(1, 1, 1)
-		local g = Instance.new("UIGradient")
-		g.Color = rgbSeq({ { 0, 40, 0, 6 }, { 0.35, 150, 10, 30 }, { 0.5, 255, 120, 130 },
-			{ 0.65, 150, 10, 30 }, { 1, 10, 0, 2 } })
-		g.Parent = strokeObj
-		loopTween(g, t, { Rotation = 360 })
-	end
-
-	-- lớp bóng kính: trên sáng, dưới tối
-	local function gloss(o)
-		local g = Instance.new("UIGradient")
-		g.Color = rgbSeq({ { 0, 255, 255, 255 }, { 0.5, 205, 205, 205 }, { 1, 150, 150, 150 } })
-		g.Rotation = 90
-		g.Parent = o
-	end
-
-	-- ---------- widget helpers ----------
-	local function makeBtn(text, callback)
-		local b = Instance.new("TextButton")
-		b.AutoButtonColor = false
-		b.BackgroundColor3 = C.panel2
-		b.TextColor3 = C.text
-		b.Font = Enum.Font.GothamMedium
-		b.TextSize = 12
-		I(b, "Text", text)
-		b.Size = UDim2.new(1, 0, 0, 28)
-		corner(b, 6)
-		gloss(b)
-		local st = stroke(b, C.redDark, 1)
-		b.MouseEnter:Connect(function()
-			tw(b, 0.12, { BackgroundColor3 = C.hover })
-			tw(st, 0.12, { Color = C.red })
-		end)
-		b.MouseLeave:Connect(function()
-			tw(b, 0.12, { BackgroundColor3 = C.panel2 })
-			tw(st, 0.12, { Color = C.redDark })
-		end)
-		b.MouseButton1Down:Connect(function()
-			tw(b, 0.06, { BackgroundColor3 = C.redDark })
-		end)
-		b.MouseButton1Up:Connect(function()
-			tw(b, 0.12, { BackgroundColor3 = C.hover })
-		end)
-		if callback then b.MouseButton1Click:Connect(callback) end
-		return b
-	end
-
-	local function makeToggle(label, onChange)
-		-- Hàng: tên bên trái, công tắc (pill) bên phải. Toàn bộ hàng bấm được.
-		local t = { on = false }
-		local row = Instance.new("TextButton")
-		row.AutoButtonColor = false
-		row.Text = ""
-		row.BackgroundColor3 = C.panel
-		row.Size = UDim2.new(1, 0, 0, 32)
-		corner(row, 6)
-		gloss(row)
-		stroke(row, C.redDark, 1, 0.35)
-
-		local lbl = Instance.new("TextLabel")
-		lbl.BackgroundTransparency = 1
-		lbl.Size = UDim2.new(1, -62, 1, 0)
-		lbl.Position = UDim2.fromOffset(10, 0)
-		lbl.Font = Enum.Font.GothamMedium
-		lbl.TextSize = 12
-		lbl.TextColor3 = C.text
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		I(lbl, "Text", label)
-		lbl.Parent = row
-
-		local track = Instance.new("Frame")
-		track.Size = UDim2.fromOffset(38, 20)
-		track.Position = UDim2.new(1, -48, 0.5, -10)
-		track.BackgroundColor3 = C.track
-		track.BorderSizePixel = 0
-		track.Parent = row
-		corner(track, 10)
-		gloss(track)
-
-		local knob = Instance.new("Frame")
-		knob.Size = UDim2.fromOffset(14, 14)
-		knob.Position = UDim2.new(0, 3, 0.5, -7)
-		knob.BackgroundColor3 = Color3.fromRGB(150, 150, 158)
-		knob.BorderSizePixel = 0
-		knob.Parent = track
-		corner(knob, 7)
-
-		local hover = false
-		local function render()
-			tw(row, 0.12, { BackgroundColor3 = hover and C.panel2 or C.panel })
-			tw(track, 0.15, { BackgroundColor3 = t.on and C.red or C.track })
-			tw(knob, 0.15, {
-				Position = UDim2.new(0, t.on and 21 or 3, 0.5, -7),
-				BackgroundColor3 = t.on and Color3.new(1, 1, 1) or Color3.fromRGB(150, 150, 158),
-			})
-		end
-
-		row.MouseEnter:Connect(function() hover = true render() end)
-		row.MouseLeave:Connect(function() hover = false render() end)
-		row.MouseButton1Click:Connect(function()
-			t.on = not t.on
-			render()
-			if onChange then onChange(t.on) end
-			Save.dirty()
-		end)
-
-		function t.set(v)
-			t.on = v
-			render()
-		end
-		function t.setLabel(l)
-			I(lbl, "Text", l)
-		end
-		function t.apply(v) -- dùng khi nạp cài đặt: đổi công tắc và chạy hành động
-			t.set(v)
-			if onChange then onChange(v) end
-		end
-		t.button = row
-		if not NO_SAVE[label] then Save.toggles[label] = t end
-		return t
-	end
-
-	local function styleBox(b)
-		b.BackgroundColor3 = C.panel
-		b.TextColor3 = C.text
-		b.PlaceholderColor3 = C.muted
-		b.Font = Enum.Font.Gotham
-		b.TextSize = 12
-		b.ClearTextOnFocus = false
-		b.BorderSizePixel = 0
-		corner(b, 6)
-		local st = stroke(b, C.redDark, 1)
-		b.Focused:Connect(function() tw(st, 0.15, { Color = C.red }) end)
-		b.FocusLost:Connect(function() tw(st, 0.15, { Color = C.redDark }) end)
-	end
-
-	local function makeLabel(text, size, color)
-		local l = Instance.new("TextLabel")
-		l.BackgroundTransparency = 1
-		if text ~= "" then I(l, "Text", text) else l.Text = "" end
-		l.TextColor3 = color or C.text
-		l.Font = Enum.Font.Gotham
-		l.TextSize = size or 12
-		l.TextXAlignment = Enum.TextXAlignment.Left
-		l.TextWrapped = true
-		return l
-	end
-
-	local function makeDraggable(handle, frame)
-		local state = { moved = false }
-		local dragging, dragStart, startPos
-		handle.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = true
-				state.moved = false
-				dragStart = input.Position
-				startPos = frame.Position
-				input.Changed:Connect(function()
-					if input.UserInputState == Enum.UserInputState.End then
-						dragging = false
-					end
-				end)
-			end
-		end)
-		UIS.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-				or input.UserInputType == Enum.UserInputType.Touch) then
-				local d = input.Position - dragStart
-				if d.Magnitude > 5 then state.moved = true end
-				frame.Position = UDim2.new(
-					startPos.X.Scale, startPos.X.Offset + d.X,
-					startPos.Y.Scale, startPos.Y.Offset + d.Y
-				)
-			end
-		end)
-		return state
-	end
-
-	-- nhãn thông báo: lưu bản tiếng Anh, tự dịch lại khi đổi ngôn ngữ. Trả về hàm đặt chữ.
-	local function msgSink(label)
-		local raw = ""
-		langHooks[#langHooks + 1] = function() label.Text = tr(raw) end
-		return function(text)
-			raw = text or ""
-			label.Text = tr(raw)
-		end
-	end
-
-	-- mũi tên "v" vẽ bằng 2 thanh xoay (xoay cả khối 180 độ thành "^"), tránh ký tự đặc biệt bị hiện ô vuông
-	local function chevron(parent)
-		local c = Instance.new("Frame")
-		c.AnchorPoint = Vector2.new(0.5, 0.5)
-		c.Size = UDim2.fromOffset(12, 8)
-		c.Position = UDim2.new(1, -18, 0.5, 0)
-		c.BackgroundTransparency = 1
-		c.Parent = parent
-		for i = 1, 2 do
-			local a = Instance.new("Frame")
-			a.AnchorPoint = Vector2.new(0.5, 0.5)
-			a.Size = UDim2.fromOffset(7, 2)
-			a.Position = UDim2.fromOffset(i == 1 and 3.5 or 8.5, 4)
-			a.Rotation = (i == 1) and 45 or -45
-			a.BackgroundColor3 = C.redHi
-			a.BorderSizePixel = 0
-			a.Parent = c
-		end
-		return c
-	end
-
-	-- Dropdown: hàng có tên + giá trị đang chọn + mũi tên xuống/lên; bấm để mở danh sách.
-	-- getOptions() -> { tên, ... };  getValue() -> tên đang chọn;  onSelect(tên)
-	-- translateOpts: dịch tên lựa chọn khi đổi ngôn ngữ (vd Fast Attack), false cho tên vũ khí / người chơi
-	local PERSIST_DD = { ["Attack Mode"] = true, ["Weapon"] = true, ["Farm Mode"] = true,
-		["Fruit"] = true, ["Mastery Mode"] = true, ["Aim Mode"] = true, ["Weapon 2"] = true }
-	local function makeDropdown(place, labelEn, getOptions, getValue, onSelect, translateOpts)
-		local self = {}
-		if PERSIST_DD[labelEn] then
-			local rawSelect = onSelect
-			Save.picks[labelEn] = { get = getValue, select = function(v)
-				rawSelect(v)
-				if self.refresh then self.refresh() end
-			end }
-			onSelect = function(v)
-				rawSelect(v)
-				Save.dirty()
-			end
-		end
-		local wrap = Instance.new("Frame")
-		wrap.Size = UDim2.new(1, 0, 0, 0)
-		wrap.AutomaticSize = Enum.AutomaticSize.Y
-		wrap.BackgroundTransparency = 1
-		local wl = Instance.new("UIListLayout")
-		wl.Padding = UDim.new(0, 3)
-		wl.SortOrder = Enum.SortOrder.LayoutOrder
-		wl.Parent = wrap
-		place(wrap)
-		self.wrap = wrap
-
-		local head = Instance.new("TextButton")
-		head.LayoutOrder = 1
-		head.Size = UDim2.new(1, 0, 0, 32)
-		head.AutoButtonColor = false
-		head.Text = ""
-		head.BackgroundColor3 = C.panel
-		corner(head, 6)
-		gloss(head)
-		stroke(head, C.redDark, 1, 0.35)
-		head.Parent = wrap
-
-		local lbl = makeLabel(labelEn, 12, C.text)
-		lbl.Size = UDim2.new(0.42, 0, 1, 0)
-		lbl.Position = UDim2.fromOffset(10, 0)
-		lbl.TextWrapped = false
-		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		lbl.Parent = head
-
-		local val = makeLabel("", 12, C.redHi)
-		val.Size = UDim2.new(0.58, -40, 1, 0)
-		val.Position = UDim2.new(0.42, 0, 0, 0)
-		val.TextXAlignment = Enum.TextXAlignment.Right
-		val.TextWrapped = false
-		val.TextTruncate = Enum.TextTruncate.AtEnd
-		val.Parent = head
-
-		local arrow = chevron(head)
-
-		local listF = Instance.new("ScrollingFrame")
-		listF.LayoutOrder = 2
-		listF.Size = UDim2.new(1, 0, 0, 0)
-		listF.BackgroundColor3 = C.panel
-		listF.BorderSizePixel = 0
-		listF.ScrollBarThickness = 3
-		listF.ScrollBarImageColor3 = C.red
-		listF.CanvasSize = UDim2.new()
-		listF.AutomaticCanvasSize = Enum.AutomaticSize.Y
-		listF.Visible = false
-		corner(listF, 6)
-		stroke(listF, C.redDark, 1)
-		local ll = Instance.new("UIListLayout")
-		ll.Padding = UDim.new(0, 2)
-		ll.Parent = listF
-		local lp = Instance.new("UIPadding")
-		lp.PaddingTop = UDim.new(0, 3)
-		lp.PaddingLeft = UDim.new(0, 3)
-		lp.PaddingRight = UDim.new(0, 3)
-		lp.Parent = listF
-		listF.Parent = wrap
-
-		local open = false
-		local function shown(name) return translateOpts and tr(name) or name end
-
-		local function renderValue()
-			local v = getValue()
-			val.Text = v and shown(v) or tr("None")
-		end
-
-		local function rebuild()
-			for _, c in ipairs(listF:GetChildren()) do
-				if c:IsA("TextButton") then c:Destroy() end
-			end
-			local opts = getOptions()
-			local cur = getValue()
-			for _, name in ipairs(opts) do
-				local b = Instance.new("TextButton")
-				b.Size = UDim2.new(1, 0, 0, 22)
-				b.AutoButtonColor = false
-				b.Text = shown(name)
-				b.TextSize = 12
-				b.Font = Enum.Font.Gotham
-				b.TextColor3 = C.text
-				b.BackgroundColor3 = (name == cur) and C.red or C.panel2
-				b.Parent = listF
-				corner(b, 4)
-				b.MouseButton1Click:Connect(function()
-					onSelect(name)
-					renderValue()
-					self.close()
-				end)
-			end
-			if #opts == 0 then
-				local b = Instance.new("TextButton")
-				b.Size = UDim2.new(1, 0, 0, 22)
-				b.AutoButtonColor = false
-				b.Text = tr("(empty)")
-				b.TextSize = 12
-				b.Font = Enum.Font.Gotham
-				b.TextColor3 = C.muted
-				b.BackgroundColor3 = C.panel2
-				b.Parent = listF
-				corner(b, 4)
-			end
-			listF.Size = UDim2.new(1, 0, 0, math.clamp(math.max(#opts, 1) * 24 + 6, 30, 126))
-		end
-
-		function self.close()
-			open = false
-			listF.Visible = false
-			tw(arrow, 0.15, { Rotation = 0 })
-		end
-
-		function self.refresh()
-			renderValue()
-			if open then rebuild() end
-		end
-
-		head.MouseButton1Click:Connect(function()
-			if open then
-				self.close()
-				return
-			end
-			open = true
-			rebuild()
-			listF.Visible = true
-			tw(arrow, 0.15, { Rotation = 180 })
-		end)
-
-		langHooks[#langHooks + 1] = function() self.refresh() end
-		renderValue()
-		return self
-	end
-
-	-- ---------- nút nổi bật/tắt menu ----------
-	local fab = Instance.new("TextButton")
-	fab.Size = UDim2.fromOffset(52, 52)
-	fab.Position = UDim2.new(0, 12, 0.5, -26)
-	fab.AutoButtonColor = false
-	fab.BackgroundColor3 = C.bg
-	fab.TextColor3 = C.red
-	fab.Font = Enum.Font.GothamBold
-	fab.TextSize = 20
-	fab.Text = ""
-	fab.Parent = gui
-	corner(fab, 26)
-	local fabImage = loadFabImage()
-	if fabImage then
-		local pic = Instance.new("ImageLabel")
-		pic.Size = UDim2.fromScale(1, 1)
-		pic.BackgroundTransparency = 1
-		pic.Image = fabImage
-		pic.ScaleType = Enum.ScaleType.Crop
-		pic.Parent = fab
-		corner(pic, 26)
-	else -- executor không hỗ trợ ảnh: dùng biểu tượng 3 gạch
-		for i = 1, 3 do
-			local line = Instance.new("Frame")
-			line.Size = UDim2.fromOffset(20, 2)
-			line.Position = UDim2.new(0.5, -10, 0.5, -7 + (i - 1) * 6)
-			line.BackgroundColor3 = C.red
-			line.BorderSizePixel = 0
-			line.Parent = fab
-			corner(line, 1)
-		end
-	end
-	glowBorder(stroke(fab, C.red, 2.5), 2.5)
-
-	-- ---------- cửa sổ chính (kiểu hub: sidebar trái + nội dung phải) ----------
-	local MAIN_W, MAIN_H, SIDE_W, TOP_H = 480, 344, 112, 44
-	local TAB_H, TAB_Y0 = 30, 8
-
-	local main = Instance.new("Frame")
-	main.ClipsDescendants = true
-	main.Size = UDim2.fromOffset(MAIN_W, MAIN_H)
-	main.Position = UDim2.new(0, 70, 0.5, -MAIN_H / 2)
-	main.BackgroundColor3 = C.bg
-	main.BackgroundTransparency = 0.02
-	main.BorderSizePixel = 0
-	main.Parent = gui
-	corner(main, 10)
-	glowBorder(stroke(main, C.redDark, 2), 4)
-
-	local uiScale = Instance.new("UIScale")
-	uiScale.Parent = main
-
-	-- thanh tiêu đề
-	local header = Instance.new("Frame")
-	header.Size = UDim2.new(1, 0, 0, TOP_H)
-	header.BackgroundColor3 = C.bg2
-	header.BorderSizePixel = 0
-	header.Parent = main
-
-	local hLine = Instance.new("Frame")
-	hLine.Size = UDim2.new(1, 0, 0, 1)
-	hLine.Position = UDim2.new(0, 0, 1, -1)
-	hLine.BackgroundColor3 = C.redDark
-	hLine.BorderSizePixel = 0
-	hLine.Parent = header
-
-	-- vệt sáng quét ngang thanh tiêu đề
-	header.ClipsDescendants = true
-	local sheen = Instance.new("Frame")
-	sheen.Size = UDim2.new(0, 80, 1, 0)
-	sheen.Position = UDim2.new(0, -90, 0, 0)
-	sheen.BackgroundColor3 = Color3.fromRGB(255, 50, 70)
-	sheen.BorderSizePixel = 0
-	local sheenGrad = Instance.new("UIGradient")
-	sheenGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.5, 0.7),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	sheenGrad.Parent = sheen
-	sheen.Parent = header
-	loopTween(sheen, 2.2, { Position = UDim2.new(1, 10, 0, 0) }, 1.2)
-
-	local function shineText(label)
-		label.TextColor3 = Color3.new(1, 1, 1)
-		label.TextStrokeColor3 = Color3.new(0, 0, 0)
-		label.TextStrokeTransparency = 0.3
-		label.ZIndex = 2
-		local g = Instance.new("UIGradient")
-		g.Color = rgbSeq({ { 0, 120, 8, 24 }, { 0.3, 235, 30, 55 }, { 0.5, 255, 215, 220 },
-			{ 0.7, 235, 30, 55 }, { 1, 120, 8, 24 } })
-		g.Offset = Vector2.new(-1, 0)
-		g.Parent = label
-		loopTween(g, 2.2, { Offset = Vector2.new(1, 0) }, 0.4)
-	end
-
-	local title = Instance.new("TextLabel")
-	title.BackgroundTransparency = 1
-	title.Text = "Projeto remasterizado"
-	title.Font = Enum.Font.GothamBlack
-	title.TextSize = 16
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Size = UDim2.fromOffset(200, 24)
-	title.Position = UDim2.fromOffset(12, 5)
-	title.Parent = header
-	shineText(title)
-
-	-- chữ nhỏ: thấp hơn, nằm về bên phải tiêu đề (không nằm dưới chữ "remasterizado")
-	local credit = Instance.new("TextLabel")
-	credit.BackgroundTransparency = 1
-	credit.Text = "made by MinhDz"
-	credit.Font = Enum.Font.GothamBold
-	credit.TextSize = 10
-	credit.TextXAlignment = Enum.TextXAlignment.Left
-	credit.Size = UDim2.fromOffset(100, 14)
-	credit.Position = UDim2.fromOffset(216, 25)
-	credit.Parent = header
-	shineText(credit)
-
-	local function headerBtn(text, xOff)
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.fromOffset(24, 20)
-		b.Position = UDim2.new(1, xOff, 0.5, -10)
-		b.AutoButtonColor = false
-		b.BackgroundColor3 = C.panel
-		b.TextColor3 = C.text
-		b.Font = Enum.Font.GothamBold
-		b.TextSize = 13
-		b.Text = text
-		b.Parent = header
-		corner(b, 5)
-		b.MouseEnter:Connect(function() tw(b, 0.12, { BackgroundColor3 = C.redDark }) end)
-		b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = C.panel }) end)
-		return b
-	end
-	local minBtn = headerBtn("-", -56)
-	local closeBtn = headerBtn("X", -28)
-
-	local collapsed = false
-	minBtn.MouseButton1Click:Connect(function()
-		collapsed = not collapsed
-		tw(main, 0.25, { Size = UDim2.fromOffset(MAIN_W, collapsed and TOP_H or MAIN_H) }, Enum.EasingStyle.Quint)
-	end)
-
-	-- thân menu có kích thước cố định để thu gọn không làm vỡ bố cục
-	local body = Instance.new("Frame")
-	body.Size = UDim2.new(1, 0, 0, MAIN_H - TOP_H)
-	body.Position = UDim2.fromOffset(0, TOP_H)
-	body.BackgroundTransparency = 1
-	body.Parent = main
-
-	-- sidebar
-	local tabNames = { "Main", "Visual", "Player", "Shop", "Mastery", "Stats", "Misc" }
-	local side = Instance.new("Frame")
-	side.Size = UDim2.new(0, SIDE_W, 1, 0)
-	side.BackgroundColor3 = C.bg2
-	side.BorderSizePixel = 0
-	side.Parent = body
-
-	local sideLine = Instance.new("Frame")
-	sideLine.Size = UDim2.new(0, 1, 1, 0)
-	sideLine.Position = UDim2.new(1, -1, 0, 0)
-	sideLine.BackgroundColor3 = C.redDark
-	sideLine.BorderSizePixel = 0
-	sideLine.Parent = side
-
-	local sideSel = Instance.new("Frame")
-	sideSel.Size = UDim2.new(1, -14, 0, TAB_H - 4)
-	sideSel.Position = UDim2.fromOffset(6, TAB_Y0 + 2)
-	sideSel.BackgroundColor3 = Color3.fromRGB(110, 30, 45)
-	sideSel.BorderSizePixel = 0
-	sideSel.Parent = side
-	corner(sideSel, 6)
-	local selGrad = Instance.new("UIGradient")
-	selGrad.Color = rgbSeq({ { 0, 255, 90, 110 }, { 1, 90, 40, 50 } })
-	selGrad.Parent = sideSel
-
-	-- thanh đỏ đứng bên trái tab đang chọn
-	local indicator = Instance.new("Frame")
-	indicator.Size = UDim2.fromOffset(3, 16)
-	indicator.Position = UDim2.fromOffset(0, TAB_Y0 + (TAB_H - 16) / 2)
-	indicator.BackgroundColor3 = C.red
-	indicator.BorderSizePixel = 0
-	indicator.Parent = side
-	corner(indicator, 2)
-
-	local tabButtons = {}
-	for i, name in ipairs(tabNames) do
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, -14, 0, TAB_H)
-		b.Position = UDim2.fromOffset(6, TAB_Y0 + (i - 1) * (TAB_H + 2))
-		b.BackgroundTransparency = 1
-		I(b, "Text", name)
-		b.Font = Enum.Font.GothamMedium
-		b.TextSize = 13
-		b.TextColor3 = C.muted
-		b.TextXAlignment = Enum.TextXAlignment.Left
-		b.Parent = side
-		local bp = Instance.new("UIPadding")
-		bp.PaddingLeft = UDim.new(0, 12)
-		bp.Parent = b
-		tabButtons[name] = b
-	end
-
-	-- ---------- chọn ngôn ngữ (góc dưới trái menu) ----------
-	local langLbl = makeLabel("Language", 10, C.muted)
-	langLbl.Size = UDim2.new(1, -20, 0, 14)
-	langLbl.Position = UDim2.new(0, 12, 1, -52)
-	langLbl.Parent = side
-
-	local langBtn = Instance.new("TextButton")
-	langBtn.Size = UDim2.new(1, -14, 0, 26)
-	langBtn.Position = UDim2.new(0, 6, 1, -34)
-	langBtn.AutoButtonColor = false
-	langBtn.BackgroundColor3 = C.panel2
-	langBtn.Font = Enum.Font.GothamMedium
-	langBtn.TextSize = 12
-	langBtn.TextColor3 = C.text
-	langBtn.TextXAlignment = Enum.TextXAlignment.Left
-	langBtn.Text = "English"
-	langBtn.Parent = side
-	corner(langBtn, 6)
-	stroke(langBtn, C.redDark, 1)
-	local langPad = Instance.new("UIPadding")
-	langPad.PaddingLeft = UDim.new(0, 10)
-	langPad.Parent = langBtn
-	local langArrow = chevron(langBtn)
-	langArrow.Position = UDim2.new(1, -14, 0.5, 0)
-	langArrow.Rotation = 180 -- danh sách mở lên trên nên mũi tên chỉ lên
-
-	local LANGS = { { "en", "English" }, { "vi", "Tiếng Việt" } }
-	local langList = Instance.new("Frame")
-	langList.Size = UDim2.new(1, -14, 0, #LANGS * 26 + 6)
-	langList.Position = UDim2.new(0, 6, 1, -58 - (#LANGS * 26 + 6))
-	langList.BackgroundColor3 = C.panel
-	langList.BorderSizePixel = 0
-	langList.Visible = false
-	langList.ZIndex = 10
-	langList.Parent = side
-	corner(langList, 6)
-	stroke(langList, C.red, 1)
-
-	local function closeLang()
-		langList.Visible = false
-		tw(langArrow, 0.15, { Rotation = 180 })
-	end
-
-	for i, l in ipairs(LANGS) do
-		local code, name = l[1], l[2]
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, -8, 0, 22)
-		b.Position = UDim2.fromOffset(4, 4 + (i - 1) * 26)
-		b.AutoButtonColor = false
-		b.BackgroundColor3 = C.panel2
-		b.Font = Enum.Font.Gotham
-		b.TextSize = 12
-		b.TextColor3 = C.text
-		b.Text = name
-		b.ZIndex = 11
-		b.Parent = langList
-		corner(b, 4)
-		b.MouseButton1Click:Connect(function()
-			langBtn.Text = name
-			setLang(code)
-			for _, c in ipairs(langList:GetChildren()) do
-				if c:IsA("TextButton") then
-					c.BackgroundColor3 = (c.Text == name) and C.red or C.panel2
-				end
-			end
-			closeLang()
-		end)
-		if code == LANG then b.BackgroundColor3 = C.red end
-	end
-
-	langBtn.MouseButton1Click:Connect(function()
-		if langList.Visible then
-			closeLang()
-		else
-			langList.Visible = true
-			tw(langArrow, 0.15, { Rotation = 0 })
-		end
-	end)
-
-
-	local content = Instance.new("Frame")
-	content.Size = UDim2.new(1, -SIDE_W, 1, 0)
-	content.Position = UDim2.fromOffset(SIDE_W, 0)
-	content.BackgroundTransparency = 1
-	content.ClipsDescendants = true
-	content.Parent = body
-
-	local PAGE_POS = UDim2.fromOffset(10, 6)
-	local function newPage()
-		-- Frame thường (không dùng CanvasGroup) để đỡ tốn tài nguyên render
-		local pg = Instance.new("Frame")
-		pg.Size = UDim2.new(1, -20, 1, -12)
-		pg.Position = PAGE_POS
-		pg.BackgroundTransparency = 1
-		pg.Visible = false
-		pg.Parent = content
-
-		local sc = Instance.new("ScrollingFrame")
-		sc.Size = UDim2.fromScale(1, 1)
-		sc.BackgroundTransparency = 1
-		sc.BorderSizePixel = 0
-		sc.ScrollBarThickness = 3
-		sc.ScrollBarImageColor3 = C.red
-		sc.CanvasSize = UDim2.new()
-		sc.AutomaticCanvasSize = Enum.AutomaticSize.Y
-		sc.Parent = pg
-
-		local lay = Instance.new("UIListLayout")
-		lay.Padding = UDim.new(0, 6)
-		lay.SortOrder = Enum.SortOrder.LayoutOrder
-		lay.Parent = sc
-		local pad = Instance.new("UIPadding")
-		pad.PaddingRight = UDim.new(0, 8)
-		pad.PaddingBottom = UDim.new(0, 8)
-		pad.Parent = sc
-
-		local order = 0
-		local function place(o)
-			order += 1
-			o.LayoutOrder = order
-			o.Parent = sc
-			return o
-		end
-		return pg, sc, place
-	end
-
-	local pages, places = {}, {}
-	for _, n in ipairs(tabNames) do
-		local pg, _, place = newPage()
-		pages[n] = pg
-		places[n] = place
-	end
-
-	-- tiêu đề nhóm (như "Auto Farm", "Farm Settings")
-	local function makeSection(place, text)
-		local l = makeLabel(text, 14, C.text)
-		l.Font = Enum.Font.GothamBold
-		l.Size = UDim2.new(1, 0, 0, 22)
-		place(l)
-		return l
-	end
-
-	-- nhóm điều khiển: xếp dọc từng hàng
-	local function newGrid(place, rows)
-		local g = Instance.new("Frame")
-		g.BackgroundTransparency = 1
-		g.Size = UDim2.new(1, 0, 0, 0)
-		g.AutomaticSize = Enum.AutomaticSize.Y
-		local gl = Instance.new("UIListLayout")
-		gl.Padding = UDim.new(0, 6)
-		gl.SortOrder = Enum.SortOrder.LayoutOrder
-		gl.Parent = g
-		place(g)
-		local n = 0
-		return function(obj)
-			n += 1
-			obj.LayoutOrder = n
-			obj.Parent = g
-		end
-	end
-
-	-- thanh trượt (kéo hoặc gõ số vào ô giá trị)
-	local function numberRow(place, text, default, minV, maxV, step, onChange)
-		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, 0, 0, 34)
-		row.BackgroundColor3 = C.panel
-		corner(row, 6)
-		gloss(row)
-		stroke(row, C.redDark, 1, 0.35)
-		place(row)
-
-		local lbl = makeLabel(text, 12, C.text)
-		lbl.Size = UDim2.new(0, 84, 1, 0)
-		lbl.Position = UDim2.fromOffset(10, 0)
-		lbl.TextWrapped = false
-		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		lbl.Parent = row
-
-		local vbox = Instance.new("TextBox")
-		vbox.Size = UDim2.fromOffset(52, 22)
-		vbox.Position = UDim2.fromOffset(96, 6)
-		vbox.TextXAlignment = Enum.TextXAlignment.Center
-		styleBox(vbox)
-		vbox.Parent = row
-
-		local bar = Instance.new("Frame")
-		bar.Size = UDim2.new(1, -176, 0, 6)
-		bar.Position = UDim2.new(0, 158, 0.5, -3)
-		bar.BackgroundColor3 = C.track
-		bar.BorderSizePixel = 0
-		bar.Parent = row
-		corner(bar, 3)
-
-		local fill = Instance.new("Frame")
-		fill.Size = UDim2.new(0, 0, 1, 0)
-		fill.BackgroundColor3 = C.red
-		fill.BorderSizePixel = 0
-		fill.Parent = bar
-		corner(fill, 3)
-
-		local knob = Instance.new("Frame")
-		knob.Size = UDim2.fromOffset(12, 12)
-		knob.Position = UDim2.new(1, -6, 0.5, -6)
-		knob.BackgroundColor3 = Color3.fromRGB(235, 235, 240)
-		knob.BorderSizePixel = 0
-		knob.Parent = fill
-		corner(knob, 6)
-
-		local hit = Instance.new("TextButton")
-		hit.Size = UDim2.new(1, 12, 0, 26)
-		hit.Position = UDim2.new(0, -6, 0.5, -13)
-		hit.BackgroundTransparency = 1
-		hit.Text = ""
-		hit.Parent = bar
-
-		local value = default
-		local function setValue(v, fire)
-			v = math.clamp(v, minV, maxV)
-			v = minV + math.floor((v - minV) / step + 0.5) * step
-			v = math.floor(v * 100 + 0.5) / 100
-			value = v
-			local alpha = (maxV > minV) and ((v - minV) / (maxV - minV)) or 0
-			fill.Size = UDim2.new(alpha, 0, 1, 0)
-			vbox.Text = tostring(v)
-			if fire then
-				onChange(v)
-				Save.dirty()
-			end
-		end
-
-		local dragging = false
-		local function fromX(x)
-			local w = bar.AbsoluteSize.X
-			if w <= 0 then return end
-			local a = math.clamp((x - bar.AbsolutePosition.X) / w, 0, 1)
-			setValue(minV + a * (maxV - minV), true)
-		end
-
-		hit.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = true
-				fromX(input.Position.X)
-				input.Changed:Connect(function()
-					if input.UserInputState == Enum.UserInputState.End then
-						dragging = false
-					end
-				end)
-			end
-		end)
-		UIS.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-				or input.UserInputType == Enum.UserInputType.Touch) then
-				fromX(input.Position.X)
-		end
-		end)
-		vbox.FocusLost:Connect(function() setValue(tonumber(vbox.Text) or value, true) end)
-
-		Save.values[text] = { get = function() return value end, set = function(v) setValue(v, true) end }
-		setValue(default, true)
-		return vbox
-	end
-
-	-- điều hướng dựng TRƯỚC nội dung các trang: nếu một trang lỗi thì tab / kéo menu / bật tắt menu vẫn dùng được
-	local showTab, setAutoLevel
-	-- =====================================================
-	-- TAB SWITCH + MENU OPEN/CLOSE
-	-- =====================================================
-	local currentPage = nil
-	function showTab(name)
-		for i, n in ipairs(tabNames) do
-			local active = (n == name)
-			tw(tabButtons[n], 0.15, { TextColor3 = active and C.text or C.muted })
-			local pg = pages[n]
-			if active then
-				if currentPage ~= name then
-					pg.Position = PAGE_POS + UDim2.fromOffset(18, 0)
-					pg.Visible = true
-					tw(pg, 0.25, { Position = PAGE_POS }, Enum.EasingStyle.Quint)
-				end
-				local y = TAB_Y0 + (i - 1) * (TAB_H + 2)
-				tw(sideSel, 0.25, { Position = UDim2.fromOffset(6, y + 2) }, Enum.EasingStyle.Quint)
-				tw(indicator, 0.25, { Position = UDim2.fromOffset(0, y + (TAB_H - 16) / 2) }, Enum.EasingStyle.Quint)
-			else
-				pg.Visible = false
-			end
-		end
-		currentPage = name
-	end
-	for n, b in pairs(tabButtons) do
-		b.MouseButton1Click:Connect(function() showTab(n) end)
-	end
-
-	local menuOpen = false
-	local function setMenu(open)
-		menuOpen = open
-		if open then
-			main.Visible = true
-			uiScale.Scale = 0.9
-			tw(uiScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
-			tw(blur, 0.3, { Size = BLUR_SIZE })
-		else
-			tw(uiScale, 0.18, { Scale = 0.9 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-			tw(blur, 0.2, { Size = 0 })
-			task.delay(0.2, function()
-				if not menuOpen then main.Visible = false end
-			end)
-		end
-	end
-
-	local fabDrag = makeDraggable(fab, fab)
-	makeDraggable(header, main)
-	fab.MouseButton1Click:Connect(function()
-		if fabDrag.moved then return end
-		setMenu(not menuOpen)
-	end)
-	closeBtn.MouseButton1Click:Connect(function() setMenu(false) end)
-
-	local okBuild, errBuild = pcall(function()
-	-- =====================================================
-	-- MAIN PAGE (Auto Farm Level)
-	-- =====================================================
-	local placeMain = places.Main
-	local autoLevelT
-
-	makeSection(placeMain, "Farm")
-	autoLevelT = makeToggle("Start Farm", function(on) setAutoLevel(on) end)
-	placeMain(autoLevelT.button)
-
-	local FARM_MODES = { level = "Level", near = "Near", candy = "Candy",
-		mas_level = "Mastery: Level", mas_near = "Mastery: Near", mas_best = "Mastery: Best" }
-	makeDropdown(placeMain, "Farm Mode",
-		function() return { "Level", "Near", "Candy" } end,
-		function() return FARM_MODES[mainFarmMode] end,
-		function(opt)
-			mainFarmMode = (opt == "Near" and "near") or (opt == "Candy" and "candy") or "level"
-			if farming and not Mas.on then setAutoLevel(true) end -- đổi chế độ khi đang chạy: khởi động lại ở chế độ mới
-		end, false)
-
-	-- Auto Chest (chạm từ xa tất cả rương)
-	local chestT
-	chestT = makeToggle("Auto Chest", function(on) setAutoChest(on) end)
-	placeMain(chestT.button)
-	function ui.setChestLabel()
-		chestT.setLabel(autoChest and ("Auto Chest  |  left " .. chestFound .. "  -  collected " .. chestCollected) or "Auto Chest")
-	end
-
-	local MODE_NAMES = { fast = "Fast Attack", super = "Super Fast Attack", legit = "Legit Attack" }
-	makeDropdown(placeMain, "Attack Mode",
-		function() return { "Fast Attack", "Super Fast Attack", "Legit Attack" } end,
-		function() return MODE_NAMES[attackMode] end,
-		function(opt)
-			attackMode = (opt == "Legit Attack" and "legit") or (opt == "Super Fast Attack" and "super") or "fast"
-			if Farm.weapon2DD then Farm.weapon2DD.wrap.Visible = (attackMode == "super") end -- chỉ Super mới chọn được 2 vũ khí
-			if farming then setAttackFlags(true) end -- đang farm thì đổi kiểu đánh ngay
-			ui.updateStatus()
-		end, true)
-
-	makeDropdown(placeMain, "Weapon", getWeaponNames,
-		function() return selectedWeapon end,
-		function(name)
-			selectedWeapon = name
-			local char, _, hum = getChar()
-			if char and attackMode ~= "super" then pcall(ensureEquipped, char, hum) end
-			ui.updateStatus()
-		end, false)
-
-	-- Weapon 2: chỉ hiện và chỉ dùng khi Attack Mode = Super Fast Attack
-	Farm.weapon2DD = makeDropdown(placeMain, "Weapon 2",
-		function()
-			local list = { "None" }
-			for _, n in ipairs(getWeaponNames()) do list[#list + 1] = n end
-			return list
-		end,
-		function() return Farm.weapon2 end,
-		function(name)
-			Farm.weapon2 = (name ~= "None") and name or nil
-			ui.updateStatus()
-		end, false)
-	Farm.weapon2DD.wrap.Visible = (attackMode == "super")
-
-	makeSection(placeMain, "Settings")
-	numberRow(placeMain, "Height", farmHeight, -50, 200, 1, function(v) farmHeight = v end)
-	numberRow(placeMain, "Attack delay", attackDelay, 0.05, 5, 0.05, function(v) attackDelay = v end)
-	numberRow(placeMain, "Super delay", Farm.superDelay, 0.02, 1, 0.01, function(v) Farm.superDelay = v end)
-
-	local status = makeLabel("", 11, C.muted)
-	status.Size = UDim2.new(1, 0, 0, 0)
-	status.AutomaticSize = Enum.AutomaticSize.Y
-	placeMain(status)
-
-	function ui.updateStatus()
-		local lines = {}
-		if Level.mode then
-			lines[#lines + 1] = "Level: " .. tostring(Level.cur or "?") .. "  ->  " .. tostring(Quest.tbl or "no quest yet")
-		end
-		if farming then lines[#lines + 1] = "Mode: " .. FARM_MODES[farmMode] end
-		if farming and Mas.on then lines[#lines + 1] = "Mastery farm: skills only, no normal attack. Turn off Start Farm to stop." end
-		local tName = (farmMode == "level") and selectedName or (target and target.Name)
-		local weaponTxt = selectedWeapon or "?"
-		if attackMode == "super" and Farm.weapon2 and Farm.weapon2 ~= selectedWeapon then
-			weaponTxt = weaponTxt .. " <-> " .. Farm.weapon2
-		end
-		lines[#lines + 1] = "Target: " .. (tName or "none") .. "  |  Weapon: " .. weaponTxt
-		if farming and farmMode ~= "level" and Farm.note then lines[#lines + 1] = Farm.note end
-		if farming and Farm.atkNote then lines[#lines + 1] = Farm.atkNote end
-		if Quest.active then
-			lines[#lines + 1] = "Quest: " .. Quest.tbl .. "  |  Number: " .. Quest.num
-			lines[#lines + 1] = "Kills: " .. kills .. "/" .. questNeed
-		end
-		if Level.mode and Level.note then lines[#lines + 1] = Level.note end
-		if autoChest and chestInfo ~= "" then lines[#lines + 1] = chestInfo end
-		local t = tr(table.concat(lines, "\n"))
-		if status.Text ~= t then status.Text = t end
-	end
-
-	-- =====================================================
-	-- VISUAL PAGE (ESP, Fullbright)
-	-- =====================================================
-	local placeVis = places.Visual
-	makeSection(placeVis, "ESP")
-	local espGrid = newGrid(placeVis, 3)
-	local function espToggle(label, kind)
-		espGrid(makeToggle(label, function(on)
-			Esp.on[kind] = on
-			pcall(Esp.step)
-		end).button)
-	end
-	espToggle("ESP Player", "player")
-	espToggle("ESP Chest", "chest")
-	espToggle("ESP Enemies", "mob")
-
-	makeSection(placeVis, "Lighting")
-	placeVis(makeToggle("Fullbright", function(on) Bright.set(on) end).button)
-
-	-- =====================================================
-	-- PLAYER PAGE
-	-- =====================================================
-	local placePl = places.Player
-	makeSection(placePl, "Player")
-	local specT, plDrop
-
-	plDrop = makeDropdown(placePl, "Select player", Plr.list,
-		function() return Plr.selected end,
-		function(name) Plr.selected = name end, false)
-
-	local plInfo = makeLabel("", 11, C.muted)
-	plInfo.Size = UDim2.new(1, 0, 0, 0)
-	plInfo.AutomaticSize = Enum.AutomaticSize.Y
-	local plSet = msgSink(plInfo)
-
-	local plGrid = newGrid(placePl, 1)
-	plGrid(makeBtn("Refresh", function()
-		if Plr.selected and not Plr.get() then
-			Plr.selected = nil
-			if Plr.spectating then Plr.setSpectate(false) end
-			specT.set(false)
-		end
-		plDrop.refresh()
-		plSet("Players online: " .. (#Players:GetPlayers() - 1))
-	end))
-
-	specT = makeToggle("Spectate", function(on)
-		if on then
-			if not Plr.get() then
-				specT.set(false)
-				plSet("Select a player first")
-				return
-			end
-			plSet("Spectating: " .. Plr.selected)
-		else
-			plSet("Stopped spectating")
-		end
-		Plr.setSpectate(on)
-	end)
-	plGrid(specT.button)
-
-	plGrid(makeBtn("Instant TP to player", function()
-		if not Plr.get() then plSet("Select a player first") return end
-		plSet(Plr.tpInstant() and ("Teleported to " .. Plr.selected) or "Player has no character yet")
-	end))
-	plGrid(makeBtn("Teleport to player", function()
-		if not Plr.get() then plSet("Select a player first") return end
-		plSet(Plr.tpFly() and ("Flying to player: " .. Plr.selected) or "Player has no character yet")
-	end))
-	placePl(plInfo)
-
-	-- cập nhật danh sách khi có người vào/ra server
-	function ui.playerChanged()
-		if Plr.selected and not Plr.get() then Plr.selected = nil end
-		if not Plr.spectating then specT.set(false) end
-		plDrop.refresh()
-	end
-
-	makeSection(placePl, "Movement")
-	placePl(makeToggle("Walk Speed", function(on) setSpeed(on) end).button)
-	numberRow(placePl, "Speed", speedValue, 0, 500, 1, function(v) speedValue = v end)
-	placePl(makeToggle("Jump Power", function(on) setJump(on) end).button)
-	numberRow(placePl, "Jump", jumpValue, 0, 500, 1, function(v) jumpValue = v end)
-
-
-	makeSection(placePl, "Island")
-	local islandPick
-	makeDropdown(placePl, "Island", listIslands,
-		function() return islandPick end,
-		function(name)
-			islandPick = name
-			tpIsland(name)
-		end, false)
-
-	makeSection(placePl, "Aim")
-	local fovCircle = Instance.new("Frame")
-	fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-	fovCircle.Position = UDim2.fromScale(0.5, 0.5)
-	fovCircle.BackgroundTransparency = 1
-	fovCircle.Visible = false
-	fovCircle.Parent = gui
-	corner(fovCircle, 9999)
-	stroke(fovCircle, C.red, 1.5, 0.35)
-	local function fovRefresh()
-		fovCircle.Size = UDim2.fromOffset(Aim.fov * 2, Aim.fov * 2)
-		fovCircle.Visible = Aim.on
-	end
-	local aimT
-	aimT = makeToggle("Aim Skill", function(on)
-		if on and not Hook.install() then
-			aimT.set(false)
-			ui.miscInfo("Executor does not support recording (hookmetamethod)")
-			return
-		end
-		Aim.on = on
-		fovRefresh()
-	end)
-	placePl(aimT.button)
-	makeDropdown(placePl, "Aim Mode",
-		function() return { "Monster", "Player" } end,
-		function() return Aim.mode == "player" and "Player" or "Monster" end,
-		function(opt)
-			Aim.mode = opt == "Player" and "player" or "monster"
-			Aim.root = nil
-		end, false)
-	numberRow(placePl, "Aim FOV", Aim.fov, 50, 1000, 10, function(v)
-		Aim.fov = v
-		fovRefresh()
-	end)
-	numberRow(placePl, "Aim distance", Aim.range, 50, 1000, 10, function(v) Aim.range = v end)
-	numberRow(placePl, "Aim prediction", Aim.lead, 0, 1, 0.05, function(v) Aim.lead = v end)
-	fovRefresh()
-
-	-- =====================================================
-	-- SHOP PAGE
-	-- =====================================================
-	local placeShop = places.Shop
-	makeSection(placeShop, "Shop")
-	local shopHint = makeLabel("Tap an item to buy it from anywhere.", 11, C.muted)
-	shopHint.Size = UDim2.new(1, 0, 0, 0)
-	shopHint.AutomaticSize = Enum.AutomaticSize.Y
-	placeShop(shopHint)
-	local shopMsg = msgSink(shopHint)
-	for _, it in ipairs(Shop.items) do
-		placeShop(makeBtn(it.label, function()
-			task.spawn(function()
-				local ok, res = Shop.buy(it)
-				if not ok then
-					shopMsg(it.label .. ": failed (" .. tostring(res) .. ")")
-				elseif res ~= nil and type(res) ~= "table" then
-					shopMsg(it.label .. ": sent, server replied " .. tostring(res))
-				else
-					shopMsg(it.label .. ": sent")
-				end
-			end)
-		end))
-	end
-
-	-- =====================================================
-	-- MASTERY PAGE
-	-- =====================================================
-	local placeMas = places.Mastery
-	makeSection(placeMas, "Mastery")
-	local masInfo = makeLabel("", 12, C.text)
-	masInfo.Size = UDim2.new(1, 0, 0, 0)
-	masInfo.AutomaticSize = Enum.AutomaticSize.Y
-
-	local function masRefresh()
-		if not Mastery.tool then
-			masInfo.Text = tr("Pick a tool first")
-			return
-		end
-		local list = Mastery.find(Mastery.tool)
-		if #list == 0 then
-			masInfo.Text = tr("No Mastery file found for this tool")
-			return
-		end
-		local mx = list[1].max and tostring(list[1].max.Value) or "?"
-		masInfo.Text = "Mastery: " .. tostring(list[1].v.Value) .. " / " .. mx
-	end
-
-	makeDropdown(placeMas, "Tool", Mastery.tools,
-		function() return Mastery.tool end,
-		function(name)
-			Mastery.tool = name
-			masRefresh()
-		end, false)
-	placeMas(masInfo)
-	local masGrid = newGrid(placeMas, 1)
-	masGrid(makeBtn("Set 600", function()
-		if not Mastery.tool then masInfo.Text = tr("Pick a tool first") return end
-		if Mastery.set(Mastery.tool, MASTERY_TARGET) == 0 then
-			masInfo.Text = tr("No Mastery file found for this tool")
-		else
-			masRefresh()
-		end
-	end))
-	masGrid(makeBtn("Set 600 (all tools)", function()
-		masInfo.Text = Mastery.setAll(MASTERY_TARGET) .. " Mastery file -> " .. MASTERY_TARGET
-	end))
-	placeMas(makeToggle("Auto set 600 (all tools)", function(on)
-		Mastery.auto = on
-		masInfo.Text = tr(on and "Auto Mastery on: keeping every tool at 600" or "Auto Mastery off")
-	end).button)
-
-	-- =====================================================
-	-- STATS PAGE
-	-- =====================================================
-	local placeStat = places.Stats
-	makeSection(placeStat, "Stats")
-
-	local statHint = makeLabel("Select stats to add points to (several = points split evenly)", 11, C.muted)
-	statHint.Size = UDim2.new(1, 0, 0, 0)
-	statHint.AutomaticSize = Enum.AutomaticSize.Y
-	placeStat(statHint)
-
-	local statGrid = newGrid(placeStat, math.ceil(#STAT_NAMES / 2))
-	for _, sname in ipairs(STAT_NAMES) do
-		local st = makeToggle(STAT_LABELS[sname] or sname, function(on)
-			Stat.selected[sname] = on or nil
-			Stat.skip[sname] = nil
-		end)
-		statGrid(st.button)
-	end
-
-	local statPoints = makeLabel("", 12, C.text)
-	statPoints.Size = UDim2.new(1, 0, 0, 18)
-	placeStat(statPoints)
-	local statPtsSet = msgSink(statPoints)
-	statPtsSet("Points left: ?")
-
-	numberRow(placeStat, "Points", Stat.amount, 1, 9999, 1, function(v)
-		Stat.amount = math.max(1, math.floor(v))
-	end)
-
-	local statInfoLabel = makeLabel("", 11, C.muted)
-	statInfoLabel.Size = UDim2.new(1, 0, 0, 0)
-	statInfoLabel.AutomaticSize = Enum.AutomaticSize.Y
-	local statSet = msgSink(statInfoLabel)
-	function Stat.notify(text, isErr)
-		statInfoLabel.TextColor3 = isErr and C.redHi or C.muted
-		statSet(text)
-	end
-
-	local statBtnGrid = newGrid(placeStat, 1)
-	statBtnGrid(makeBtn("Add Points", function()
-		task.spawn(function()
-			local pts = Stat.getPoints()
-			local total = Stat.amount
-			if pts and total > pts then total = pts end
-			Stat.run(total)
-		end)
-	end))
-	statBtnGrid(makeBtn("Add All", function()
-		task.spawn(function()
-			local pts = Stat.getPoints()
-			if not pts then
-				Stat.notify("[X] Cannot read the remaining points", true)
-				return
-			end
-			Stat.run(pts)
-		end)
-	end))
-
-	local autoStatT = makeToggle("Auto Stat", function(on)
-		Stat.auto = on
-		Stat.skip = {}
-		if on and next(Stat.selected) == nil then
-			Stat.notify("No stat selected, pick some above", true)
-		elseif on then
-			Stat.notify("Auto Stat: adding all remaining points automatically", false)
-		else
-			Stat.notify("Auto Stat stopped", false)
-		end
-	end)
-	placeStat(autoStatT.button)
-	placeStat(statInfoLabel)
-
-	-- =====================================================
-	-- MISC PAGE
-	-- =====================================================
-	local placeMisc = places.Misc
-	makeSection(placeMisc, "Misc")
-
-	local miscGrid = newGrid(placeMisc, 1)
-	miscGrid(makeBtn("Rejoin", rejoin))
-	miscGrid(makeBtn("Server Hop", serverHop))
-
-	-- Anti AFK: game kick khi đứng yên ~20 phút. Bắt sự kiện Idled rồi giả lập thao tác chuột,
-	-- thêm 1 lần giả lập mỗi 55s phòng trường hợp Idled không bắn; tắt các handler Idled của game nếu executor hỗ trợ
-	local AFK = { on = false, conn = nil, cons = {} }
-	local function afkPoke()
-		pcall(function()
-			VirtualUser:CaptureController()
-			VirtualUser:ClickButton2(Vector2.new(0, 0))
-		end)
-	end
-	local function setAntiAfk(on)
-		AFK.on = on
-		if AFK.conn then
-			AFK.conn:Disconnect()
-			AFK.conn = nil
-		end
-		for _, c in ipairs(AFK.cons) do pcall(function() c:Enable() end) end -- trả lại handler của game
-		AFK.cons = {}
-		if on then
-			if getconnections then
-				local ok, list = pcall(getconnections, player.Idled)
-				if ok and type(list) == "table" then
-					for _, c in ipairs(list) do
-						if pcall(function() c:Disable() end) then AFK.cons[#AFK.cons + 1] = c end
-					end
-				end
-			end
-			AFK.conn = player.Idled:Connect(afkPoke)
-			afkPoke()
-		end
-	end
-	task.spawn(function()
-		while task.wait(55) do
-			if AFK.on then afkPoke() end
-		end
-	end)
-
-	local afkT = makeToggle("Anti AFK", function(on)
-		setAntiAfk(on)
-		ui.miscInfo(on and "Anti AFK on: you will not be kicked for idling" or "Anti AFK off")
-	end)
-	placeMisc(afkT.button)
-
-	-- Auto Execute: bật thì xếp AUTO_EXECUTE_SCRIPT vào hàng đợi của executor (queue_on_teleport);
-	-- script chạy lại ở server mới sẽ tự bật lại công tắc này (qua Save settings) nên đổi server nhiều lần vẫn chạy
-	local qot
-pcall(function()
-		local g = (getgenv and getgenv()) or _G
-		qot = g.queue_on_teleport or (g.syn and g.syn.queue_on_teleport) or (g.fluxus and g.fluxus.queue_on_teleport)
-	end)
-	local autoExecT = makeToggle("Auto Execute", function(on)
-		if not on then
-			ui.miscInfo("Auto Execute off (already queued code still runs on the next server change)")
-		elseif not qot then
-			ui.miscInfo("Executor does not support queue_on_teleport")
-		elseif AUTO_EXECUTE_SCRIPT:match("^%s*$") then
-			ui.miscInfo("AUTO_EXECUTE_SCRIPT is empty: paste your script into the code")
-		else
-			local ok = pcall(qot, AUTO_EXECUTE_SCRIPT)
-			ui.miscInfo(ok and "Auto Execute on: script will run again after changing server" or "Auto Execute failed to queue")
-		end
-	end)
-	placeMisc(autoExecT.button)
-
-	Save.toggle = makeToggle("Save settings", function(on)
-		Save.enabled = on
-		Save.write()
-		ui.miscInfo(on and "Settings are saved and restored after changing server" or "Settings saving off")
-	end)
-	placeMisc(Save.toggle.button)
-	placeMisc(makeBtn("Save now", function() Save.write() end))
-
-	local miscLabel = makeLabel("", 11, C.muted)
-	miscLabel.Size = UDim2.new(1, 0, 0, 0)
-	miscLabel.AutomaticSize = Enum.AutomaticSize.Y
-	placeMisc(miscLabel)
-	local miscSet = msgSink(miscLabel)
-	function ui.miscInfo(text) miscSet(text) end
-
-	-- Bắt đầu / dừng farm (dùng chung cho Start Farm và Mastery Farm)
-	local function applyFarm(on)
-		Quest.reset()
-		Quest.rejected = {}
-		Level.mode, farming = on and farmMode == "level", on
-		Level.cur, Level.note, Level.label = nil, nil, nil
-		target, Farm.note, Farm.nextPick, Farm.hover = nil, nil, 0, nil
-		Farm.wander.tag = nil
-		Farm.candy, Farm.cIslands = nil, nil
-		if on and (farmMode == "near" or farmMode == "mas_near") then
-			local _, hrp = getChar()
-			Farm.origin = hrp and hrp.Position -- tâm vùng 500 stud = nơi bạn đứng lúc bấm Start
-		end
-		setAttackFlags(on and farmMode:sub(1, 4) ~= "mas_") -- farm mastery chỉ dùng skill, không đánh thường
-		ui.updateStatus()
-	end
-
-	-- Start Farm: bấm 1 lần -> theo Farm Mode (Level / Near / Candy)
-	function setAutoLevel(on)
-		autoLevelT.set(on)
-		farmMode = mainFarmMode
-		applyFarm(on)
-	end
-
-
-	-- cập nhật số điểm còn lại khi đang xem tab Stats
-	task.spawn(function()
-		while task.wait(1) do
-			if menuOpen and currentPage == "Stats" then
-				local pts = Stat.getPoints()
-				statPtsSet("Points left: " .. (pts and tostring(pts) or "?"))
-			end
-		end
-	end)
-	end)
-	if not okBuild then
-		warn("MinhDz GUI error:", errBuild)
-		local el = makeLabel("Error while building the menu: " .. tostring(errBuild), 11, Color3.fromRGB(255, 120, 120))
-		el.Size = UDim2.new(1, 0, 0, 0)
-		el.AutomaticSize = Enum.AutomaticSize.Y
-		el.Parent = places.Main
-	end
-
-	-- Khởi động
-	langHooks[#langHooks + 1] = function() ui.updateStatus() end
-	task.spawn(function() -- cập nhật trạng thái cho Near / Candy (Level đã có vòng riêng)
-		while task.wait(0.5) do
-			if farming and farmMode ~= "level" then
-				ui.updateStatus()
-				if ui.masStatus then ui.masStatus() end
-			end
-		end
-	end)
-	ui.updateStatus()
-	showTab("Main")
-	setMenu(true)
-	task.delay(2, Save.load) -- chờ game tải xong rồi nạp lại những gì đã bật
-end
-
-buildGui()
+-- Projeto remasterizado (made by MinhDz)
+local A="Tb6x-Etw8Ao0PnGzRp1g_qhQ2lydN9aSBVkcWjiKsUIvCmef4JFL7MD5Yu3HZOrX"
+local K={42,130,118,134,8,136,185,178,3,133,186,118,29,10,76,180,167,144,29,180,72,198,56}
+local D=[=[
+boqw5D0yrZblmlYtztPAZ0GxXqzKnPJfWWnp36RaVigjAyanB6kxWXVhrpDglJ5e_y3IRdXsQi0F_GvnFDHLjK-9mg3gUTHCE1vMDDGmR15i_DNWKYGk6dmq
+Fny-bCY5kDOU2OAuqrGLKPUW-4lOFFX4G_z2nnpCV2IlxCo2lVSCIB_QFFvYpX6l4LH-0sB8ycLcnVuTq-CSZmoJGAOJeKWPV1xl46NnbAZPyyj69T7AQR6T
+zCMzwEQY6CWz3CK2b2G7SJNUNU1zPvWyXLJanbt6PI7j6V5wR5yfaD44LAoSzyV9DquwOB5-RlFZsXlmpUf1BIADdchMxdEvCoT1IIM-rn0lb2aewksLalwl
+CJ67piaSVqkGpNUGoqHW0J5Ecsg1GLyDpZ_Fjwu7jhxsl8FtCVeEskevsdqEdVSB98pBBnADk1kTE1Q2Svino_J1weDnrxywaNPI_mdd89b7qig8hxcUKUg8
+gJ_qcxvgCpRhebgtRC54MiS5UKBS6q6mqLyCyI8PrSJ051k4oDM34j2Rt5pZzOeui7Lj3gvH-SuHkHOTAYZgaTt55wJy27A7IVLtQvGL6bFWnvw0Z-f6Y72X
+9L1YClBoe3CHLl-ZV5IdpUKblgbwuUYlxkKAfka862M4PCKpNPa3OXCWW3k2CNIiNtUdVFKta8axRC-wkVw8Ccr4VRpq_VotBd8r7T5rt5xwdrBWmK8uKV47
+YlxXCw9mRd2X0HOS6YTZqYRfWUj4t7U5WZaFQR4kUxgzAagj8sl5Bc8MPAYRjEOaa6xKHm-wfhXuRjaKNYT2owO35g_uK9KtKE8fzoPMM-oIroNUOtgPCauR
+L8U_8gpSDag8RQijjbgdb0qq_fwShzRZK6in76j3ttaH64v_9pBtidU7Vvymxms_feSDBKpWgYPNlyOqI-U9YpR5GNuFkd7PR9aMRlkf2spP_XBfSZZdK-E3
+2mBs_eiKmm-3AJsOciy7phgnSSj1eIaxoUt3lRON3DV2yZqujRGKJ7z8P8CGGDamMlbyAQ80OzyptAVC4BPOitFSH6B_9fmpSy5wIXZSEVroPNmSs-im1u9t
+LevW_a6W_6WYRyiKVzUyrioY3WDeQX-Exp3zbkQ7cDCBcA0NgS2siRC_U-GrgCvbUrJVq2rVXoOhzJ0HwfM4fXWMuTJaY9ca1ZH4yT8d98GPep1I1PHsJht2
+NPMT0Fx08TQ6ssGT-Fv7Nn_nfiu5D1FcdXfPkRt6vcRj3dqLh_x6dl49MNRED4oE6p4I9ScbxEBz1Yf5fx1-S0W10UEjNGVD1RFd6h3mCyauApZTU1zxCElw
+ZWowdmxiugtVB-U91cyfmKd41X8LOajpeFDJ0cP5jV7i3QCB28LSMM5j1NP_xslnWpo1sEycowkGMN1G2V_cBTgi_HeYw3eUxXxnZ7flvRTCPirOsYs-IM2K
+WY_HC_x0hxZDv6TJL8ip71LTC1Xv8U9W1mMEe63OBSpbXyrlrahM6EAg5Kk62livof-9D-AK7tHHJhMFRTHyVIWuV-f-SKDsKwHml_9Yr7AWJfdLWhTe-Y7f
+Aauw_zYvF-kpJn_9f89C-BjwuhMF3W3tzrgZp92Y7qVM9ZJGaWZvAhkUf2PqmgyJq-XB0NCXfwqODj_-HsF-F7V12fl_Wpx5HvOPm16amH_1Xzb-z5u1vIex
+wH3sysz-Rv4AZM4GtfViajqkWE-nxGZjJIM80wZxK3OX-W724b3TQStZE2woWCq_rNmni_w7mETlDAXgx5KWcjp1WsPkXQplk1oDfEJOCqmXyll1-9QCEBoL
+ZStzjcoLQ_06oA_932G2zHa5N7EuYpYAR_oDcESWqfdqnSPAGonGDClySQPSOSc1TAzk0Z2vJQs1LIU9Tr5lf01AMeaNLGkkNSZ8X56IAo7sZd3BgTlRt6F5
+jwfDVTmNvK0WYqrGpnpmb46eQjk7Jm9sKOKiQzNqV52TUWxDP8rus7Azpu037YJCzTk76znBjfptI4MUrAKT9m0YPW9TalFbIb6LgnRsDF6tNZRzRMSH-MHD
+BdvW9gZn9ObDKMAY4TgNGoLwk1kbO6JGsr7JQh0ySUlSedB2HTheGB7AI9SFzqqvnZ5TrKcEGZ9WSH2ojrnkgMcQ_wDmJewVbb8I4pw81_UWOJh4xZLrXxor
+L4Ofw-yJZwSLgv_frSqTI7emoBP9VT8rvYbB02cGDjLuEuZqxvjxBMcRXawmlWhtumdGNKW7U7f5SdFkTIzI2aHbBESNuF_Y0KygKUYhmWgNLPAF47c_h14j
+HDETUIwSKVORrwKEP8sX_X80jRDQfI45vu7msIGKTJWqW1S1AOxE98m6Lj9B4a_4zWUl4N2VZS2i8Hz0NRkRlhL4SVjq4jVUi0FL3TBMQOMfie41gX8PL4Q8
+RqsWOlfm7_l_UehMi6eGRnx5qmRBCKZYN9p_GyWeAFhxcHbDsgXB-q1p98mEsrR0It4xulvlMR8l_oTxO-tuXc7JFqKo3Zn4OOA4bi_KFdcdQeDM2lySzf_P
+ip7vq0k_F01SWKcKBf9id9DTNxLNZQu3Uye3TuSij52V97qiw9MO1yhtOLxZ6lsaizlAMGYtyQ44eotwyn_0Kt9kFOTvfxPHGuP1AAHZrS848J31yR6sgqvh
+NajA4AedGS5n24TShVlndGnAVWGbX6L9o0AMEV6OPGWeqqT6FnL72nVyIMEpMgXhQO2NwvTXnfG1LJx0XhofzNn-HdmBJkbLmMCGMBqL_1qOSxbJQb8qIFEm
+T7k3EPhUJN5D8lsOcOA587CXcSBAMCeET2s73_IFMJiQQlLcC3OdgwdMoPJhvdT5e7XgZl6TqXz3oqsb0Ox8uTGYpCNMi6S_PHlsaDd8gWrl3yFWPgB-BmMW
+jiUGrR5fS8oiURkLKEp81rZGtx3kPCq1sZVvk5LDxc77DaOg4vB56X97-XFaAetkr13iWbTew-wJu0tXBHHjEJNvWwLjSAbZMcShNeI5eVXr7T9j9RvuZZeX
+wSVJVIZx3b4n7lSSp7-ZlqrQyOpgnHX4hlqfbaOzznEr3yB2dWzf3Z1waK7niLxAg8axGNYYgm68jLFRmD8ty6Q-7Gu2rbeNj8ZmviHbRhuuYFF5THcAFsdX
+g5Kh03YRdO7kD1wWIoNJfsUQ8NagbBPRkcg-hmfTNYuuLWqmy1tCV74c1Tj-z3VMWwl236rQ050Kuuy0DROUs9tXs_M6_s6jbAMAbeWlpUCDYaVKBAM6w4VR
+YljNJwyzEZfo98BhHtjWT8WooGTZ1JxerXUFDgKxnkGSSCqSDSxYm1BGLlrx56PuazJwJKS4TaqIGoxMiv0BGiHJJDbrclShE6t8OlwoS1epFj4cw1v47OHl
+kmyG-Xj7BgTisxmrDTdMzqjL69hB318JI4H6IqGY_wdujxgMT8U9xGAEMa4mlw_uMvIPwNPvBDAUFnNeULY-nsBQ0Uf3WPj8BGCnOV1fxJHHmphQ7yaxAvST
+2ugaWaKKki3hN_wMXjtq8Vv4w51hboxzVQRZkW2mLLhovBGXN5XnEJ6xBfW4YWphTq9WyLtixPmx387ezPVaL9Qd9AG3-iqYnSgB5Wcs3DFAWc546u-ahLIi
+ABeLflLT7PGjoO7-x0trYKrOP0yXIj0P3OHTLAV_15XK1O_IkABPfBRSLkvRPSuH3ubpEOaNm662hI-BziGaavO6g-wcdLHHjfFCNwO1MApf3T7hBQFQ-ASS
+55SLOgZlK8iB16nxVTw1EHNW565JTL2MMk5UQPkxCkBUF4iY_9qzQApeBbl3wjvZDHFWVvKBwTsWvQSJ2YtbDLQgQeXxsBidVbUCw_k4v2n6wGnDuaOxfq5w
+0jEzr5BzH8yxoUrdUFwh-lCBprsdjx6bfyuyR7rnYa0nziC8cMrjlkbkby2hEL22FxK8_SnEEMIyV042sE0F8PMdW5XcAwVUDF2SVUiT3T40Aj5rTUJD0UpW
+Jtk_MyP3kHOUpgGYgEUXK_x2godnxPWLW_TRnsfsJpNi6Vy3CsJr5cirpDLz8mDI8RWEfRTDu2viUTrFuu9X7jdljBZnejXoygt5YYnRoRl6u0D0OW5pPzdV
+go4dKJNIzH4vtmaWhJxWZ3Zte_59hWzFTSVnJGvsvFTqsSQyk6lnA0CGULIYITye-eZrwsjoJhf3s68BWYrRqprf7j7yWY8tLGhr2GTckVpcV2EsGXfQbkdJ
+E4FN2aNbCUeTp3omaScVrTET-OmBVVF1JFAP55TpdcVeY-cQfM9zseYQX8BJMFsVVwYjIWMTgZjnArDkHH4diPOGnuoLOod3x8AwhLUqoeedRVCzwy6O2zqP
+Xh3ZmJhd802F-FS061pIss44cSd6qf8TUp-GGuAJxnFVZLnH1Ccdl_4e6cDWbXW6ULKTurBi3N5YFTZbzwmHANrUKbeihizN7zjCINWaNA9FOBImDsU2ZVff
+0nZFWinHFJ1HehpPO4Fa8_4-HnT-0Vfdl_emMsCD9n9__xSbyr0q9-b1icbwvt3tH4ZuSARgmF_JdQJPkvKEOXzBkfvCBtrGQWW97bdZSf3KvV3ysWEh6_bp
+_DIVbCCey6ka5kLZAgo31N74_DQYHg3fFMjosy7-t4GIN7S_19WUC-g47Oy2qIvp69xxgae5YVzCzflZ8Ud9DjGFudtuYrCAUo7I4AECiix3akPfVps8FIwN
+cAxQkT5fgOBVne-NOpoDCdCakiio3G3i86WxDjioTAQQq3V27ykNOiz5XcbA24yQidbWOjFypqMZDkykbg-Oj5s0DIkIX12CEUht2z99tyu1FpzZ4Pu7rXMa
+64GsgjJQOQhRTozoGApl5pbLaCmhKECvRBxFYzlhjwSVRteQnSUZ9J8pIb_Jr8vHHB4SAINx7Ea4Q0j-ChebKYV6uPPPa5C8X2y6utoLnmSO6e9xi7pOwSVh
+yvdtMtfsJenzZ4iq9LrZRy4NLSa3_44uKohKD64X6X7rO5DAfb5B6hgp4ZEmMdnWhh2bZYKCgaYAWiaGRsn3J7b2NnBLTsSKjsVphb2uct5In6DGb9PYIsh0
+PvoklJQZu4pn8v8pBELnM5DPaZY48xAtrCp1_E4xOeenaYR4jMPY7cgoe6Bo6fEtd8Q2fv_56JhA0UZypBFllr8GWHrZdaL8lF4ygvGZazmIILHfOp0fGrnP
+-h1PT6cfck4nuav5anCvIcRcBBLyRngfH3Ne6Pr9cN8VG5z5pdT7ZrN5rzbeeG0A_PLj9K4JYjjvMTaLqxQ0VtG6Jbi_8QWWZXX-5FNm8KKraNuFjwq54k34
+23YbyNX0vtAXG7JEPjvS2uAs7d2RXkysATxHgCKK14Rbg35wO5zbn8qFaOsU8o_ZTcDwE_FOvoiX8kPGjF3zYjbRHKdoJ42D72METu0DbbkcRtXsgXl0ZXxH
+EgSeqtuHJq9r1FNulAhuVJtJ1vM8RrRU7WQ6rBIFoJ5IkAcwnEuiZj6qwGfkR7kJAoDCKBGNs9QerQh6YUom90MeDjDWgR5QqbNTHQBCJdoZjwIgUQtahnNs
+NwrR3cGOt5mPWyybZ3HVzRU1JDfI2Pi7wn87mgH3XEdnui_Et_fqiHYUV_ixogJCWiKUzt-1eJZIkdvJsJNzPdWVEYbuqr8N3tX7f0BTKlVRPcCSbqUx4hIf
+zCcgTaYgKk-AtH8r3cVRgRgQLmqgf_5Xxc3cyZZZm-V_DjmAuXHYicRHbU_ROtrisnYYH-xADPuL3HuX6Rm_efITpbv0QY5ZQrAgOL-1EAZdEXkjCgfhYS7D
+eE6TRjtEysNqI8tVPHj8LCSgv6Vm2G8MMjFAXBxRtZxerZCfXORLwqptjNGk6HWR7TvxzUJ2XpV51nAJtz6BYCshzjFwrk5ipWxxNmprUNt-aZc2--WXsTmR
+R9_KBLfC5iSRwu2ZE4aHJf8f1MTsFO5vwlp67kRDv-dRCEuDdrVK_2d7YPBY8B3OwGj7VDHzAnMsY9SESY67l4_9aUFRkXM5iBX84Tx3d8CMGF1N8gwTs7sL
+ZfgPgCsZ5qpKJRt2ovGAkLMExIzQYyEE_QroGCjqC2ZYJgJACe5x29faGDNngya_vc3R925JDDhLgfY_d-iUT-SIe2KT0pQhNmW-K_jf54gR0yIieBHNVE_3
+f8OcqBSWo34Ovss7uch3EVB2pmKZg6Yiyo0oYLFr1z_g0ymdQauiy-zhgge9HoKCb_ZhvLg7_Q947RhR1z0KXTD9Vh2vn_X5C7HHqusPHZOBULQ7Pb-NjFP7
+rqn_dmaG5TgFTNC7wljLUpf6IKcOSDGrcr3jhFjfecIV_liLq31AxdiQewXtegYX0kk8m2O0mDpMkOMYDBfM_cpSZBRCY8rcXBXp5qxcbo9phaULB4aPUATs
+m2n8DCy9d-pGX-h7lAa4tZ2bIMEZu7KcZpnHlpHnUuBnfqzkExDXmWHAQiltuRqbOU6te-qANC7PP8pLSN7RMwf2L02dB8qZEFVDsDOLFDafoOLG_nTEib8o
+tANjPxpbRcvK7XubMiwbALk4oHB2I5OsY5umIOw8fVYMd821LbitegPMD_KA7ZVD5COi2TmTB3GdPU3yzNxUl29EKJV4NSTwqXkTKOKYKep1ZE3zR5LMhy2p
+W0hT-0pgezH_eD969PjpHMGbe45rt2YuMZuJXf_faq-TBu3n9obnFQYcgl-VuDpzhCO9tfa7Wz4yaJa5Ywtmgtr_-OURX8eCzaFZSBA-SEJdAIsN3E15YVao
+d0R02KyjEsV1nK4mMZcs2Hlx5c87KE3L85M7ErlP1ueE3dqE-Vhx6NTSvQfDwNE339g8xnL8di8R2e3fjRqrWLaqJqII9r_xwJcv1iXG7y8d7e0dPZBpmEPF
+BDi4Tv17YM_GGOfcumjsh_eGpPE-7o_VCceheZLryaXHEVuryPi1ixyPqsjZ3E6mammD_xoASJaSk0xmzpJd_PszUVl2KVdXb3yTKghwK77653lGlFzS_UsK
+LH4urVaWh6P5j90jPK9NgXQ5H4D8G0n1pPuMerRUtbKy-KGojYgwnjCksbFx9qOVrEc5yNHa4La5DM-lPwt4C05Sx82LMa86ktokn6CvkT_ODo7jwawwDwLH
+oIsLPA29vcenkofHdhkELnh021CZBpQGouoknPDFyeINDwSvIh8sp1z_iNsVWMhoHUq5jqX7ywUnBtERHv3yZk8ru5wLzoj_Rns3CQiFK0R5c8AN5vtv_-AG
+BioinsiOGzTFmJZ7zgQ4DTp9Eqz7DuuUMEvr8pGDRESf9QpwLtJ5ZUcv7_PZ82Tjr3bit0jkIBdRCYWaWuqT-T9LU5YcO71eAofChXUfv1Vyw2pnE0uPlhKa
+u9WxY-zB-1Xcau20v32Ae6ny59hSfMY-yfWEY-hQWp-aeKGUXPuPZeU3d6Asvd1uwIOiAPdR8AZQYT9x-spVPG6xJulxIvWHFEiQp1cw2s_fulylA2oUWnH9
+YjO3aZOketDVILxbb3CULZRXuCUiS-JEJ8ehGNR1FkTNLYpds7E0aujh_zrR3ZZuNRINGtxOlViCErOYrvhkEawNQ4NZxjntnnOajkXvYFdUyfEa_5IgnTZL
+8-ReZ9elde9YfjP5Vqk8PyAJdZPs9HxrMIsV86oNzUjYkUKxE9brUzQHSXt5qDPR1y0XmkUcU1x2J-yGhrsT-pt_GgfYk3i64rDF1IRReiOHBpyuz8hFUBog
+_dw-J0UkoTkCS3n-Bu2FskSxDNdgl3KD0JNbl8hlmcez_aZPb5Fop9J31tcTdxz4vGzsxp-DUNj5iDu2jkIEdSG7Bktx3in9b38EdQXdRY-cFu-s3VixE6Nq
+fvo1gxjLtavEitwEz9Vq0sUqJJbOE4Dg0g6nia51oJ-wmLfrlfnSZj0R9sti3EtDWQPRTQHVUmDvqy8EOrAVIqh2tJBbWx-578kd-fSaYwKKGU4FTIPQWk6x
+rd-1_hG1XmkCoMqhIJvR0YySQeYwRmwvHFLsYKqeGgoMiS_fXpyMC2OmC1H8-KuFObWjjA12JL4Kb_fUtAU8222lO6tQ5dMQWGbLGZaKEqAxHtIrP2GjoePH
+BB-Yx6Kz5_m8yT0rOvPGWMycyBr99YcTdMRpO_CrZaDymJPpEYAeLKqt_X_NZpdPHeWCHNNW17upWuMIHEG48egKtvjsBBBwt82kAZjvS1dAXPArHbIy0-kg
+1n-fK2xcJ-EYfm3R7xmsTA8vYj6NKWxt5g09LCq5LGnunRAyVUtN-oCbwSSAhYqd7BMGn2PAnUHzCS4qta9SjciBPLyXRa-nkIt3tyxMdIcPV7OB_sUkc_3R
+s1xXt04aNSUaDCCH1M_KXyG9wO8mFh2CLZAhLhVXRN_b1viDCNBAxgtwoa3Ext50AZO7Fn3toyoDqgY1_XW9aHOZKJ0n7_IdxoEmqB1M-QTznFjRsowYSnuG
+7J4fWq3Y6lenRGCKNYzBcUbvTbv3bGpafH8_tHZJFyFKtC1URtlCQnGtmqKurQrd3ExWSfN-t_oYlTeOePxbD9KQNUYf5wCKOEvObsGPvp6kOId9H0_rpjf3
+GdMu5YNYC7g5SlcQ9ahoAq9QTyy_UBHbw97Yz5fnpGOxpDxS640-XofLTw_6LknjctAj4p0G_mz0Jciwih2wo-nQbLzVQ9jlsCJ4cggktx-jJgfJ6DqhbacC
+MtI72ZVSgI7FB6qUNKykSkt9rOaa_-lGL51Qa8LCfWK58a0sLMxBV-WYwbhMVn4AxYJY3Pb0ejv5xF_MKiAmFneQbGgY7W0TTsAJR2PTuk5NKYYD4iF1HNez
+aFOkjgvNh8DrzG7LCCd-YFLOZ1OVT_17fXj4ejxOx9O-V5fcxLW0Ct2H52D2JRNWTtQy6s9v_lCt5qDBi3Mek2_UxgvJyRTLOw0hPHDBAaPh76sfEyX474bV
+8M0csePPk_xk0TkuqUcB_qnMFDO7XSxreBPjGoBFH_3XtaR_MDGp50NPvuJhA1nZI2hueJzRqvvfh2Oxep_c0l88dXy4QkdCZNjdOWInwWirR2ZACvogFQEj
+i9QO5FYmyrs0OEwfO-QH--6Z4UmUXSWwdFA1B8I_TAArYrH0hIJhXhYZ_2Ru0X1eBATMAdUwOFFV1DitbdNA3dy3RCzbb7xMihMQpCpTm-IECJyNTu2X61J9
+eUZbq_P_Dzy3bv9q3bZrVwUT3DVuaGuP_lrWC9-Uxg6rAnvX6qQeGSlJ40dOw21ipJp1pAi5a3VvjES2MjFS9uRB8FoJ66zHaERqFOf39zTjUjM45TIq8Y36
+99UGdlKz4HA2Ac66GHOpmYEpLPJODPxllYw-xJ4a1lyXsBhg_6HqO-XjdmuEn1zXxccge8o0t9DfhnUVkKUZH5w3Ad19ecI-mszQC3-a_WDNzuuL4H2DZbhN
+0TdYqCzl9pWfN3e1mgI8QOPYGdDj9PbjRWaS6tzhB2z7b17Di68cXbV03DxQyaoDjxDNkK-aT4Fyh1Knpmm95fjsDk1PagsafLRz8W2UAZo4DwXr10ZT8sOO
+7FFWhqH0qh5IDPtuGJZhZVk_RetysED6E0dRHjFE7iBcok3pjOPGCuC8K9AtHt0WTgqAuDRCuHy3OGxa3Mgl02MbSyM5j4D-HyYcj_e9U3cBhw2RMJxud8eM
+xnZYF6gsZ70L5cAU_66iCX2BVQwXatRrCgfq2hUGJ_74WHr-CQuTdNg9-Ab29UOk44GwUO8pYymXEWo_ljmUJcF2Rfc5oZJOYBNT9UYc3pmT21xorG7p4DQT
+-RFwdY8B2qJV45pEmeXcrRBgAA_QXT6Qgr2UFkS3YnUZmNppP6u9Cve0qKGn8zffa3JdjtEXyzmR2IrmjQHAMvOvULrSdB1cd3NxevHJwL8-BXHJCx9B2SP7
+m1K9ic5rq-3BOAOjj0Cv97lSjuDy1uTnVkwKA9A-4wbrn9PMpCGRfCPDTTpurD6WS7H8amTkkUI_l0vBz60lV7j30u_qZMD7DkoqwPRVoco2Yl4eqiJpHfLo
+T87fLk7eUgKz3Q98dlmHG3fQfaCGgVrfEapwN5KSxPUvH0KP9GoiqB78RAdI9rOaiifeC7d3xo9MAF65QRouCt-FXYF8qr7NLpTYKt10QdhwHo4E8CL_LYmR
+NLzCbm-BKfYMuSEk5fy9-sQdEJ8udYa3IJHDpYL7JKITdrpOyLDjTRXHksHhNTLq9ANc7qTfrVoF905pVVGiBhQoOApGyM6wy9M-VsCN7FcQ0F5jQvvGoEAv
+-HLIugGRP2Vd_O9F_Pnp_FxAtLIW3oXnGJ__44QnOD9r3Bz4ROzAiTKVfpBJE-r6-_IKa32P3fE_ZVkZ61Cb7gCcuDUp0OL1MJfjE9CB6vmGV4DFWBw-lpzk
+4UtApJ7qkLKR1ItsGWdOhfKvLKr-sVmSgxcNCNC5iS-q5np5BbfpQQTDOJZ_UYxArp0FmLHjQupx_mjHKTGLjHT9iS3O5zhSwgnFi70Y2ntfd9byk-fCFQFW
+4BmxdpePjyjHe_wN86a24-Xv97E3M7nmB0vBUTZyE2Wm63nr-2udsprPLPMufuM_G796d7AM4WGzA9vUamZ4Ib8qP0A0M48Kgg0m5eb6Uwc8bTinyvTevwUm
+MQMxv9SAWEZG8uABJW1WBd22JkcJ5CqXFlmIn4JaCurU1wGQAZfM6ljKJbZ8AIEsdmtY7ArYs3lmXFrgQEKDTe-ZCl5DGUmeKHLhKhUg-auxCFt6L1xmGsxy
+MObCLI4Lai23IOFLAonUYK0u1Al_ZqM9prVkbzy4ms_utpyC4QDChx5so22wkdFgou1DqV7dBtuKQvsIBLvTsxz4NXUKQtznH9ZU25_SFZLJ-2mqX_Cykief
+AKCwxyucpvxx7vTAAxD8zuEicDvuQSEniogS6IIUlVOCha6Hfn_AjKvvYqywbo7VwptFbbg4sKYu32w9hGBcihZKmMxvTNIOsbOma0w6YoZ4P4wg9vVmIoCV
+ObquZe0-NSQVaiC32HhrBpzUNrKC4EkC2UOhg7rg8L5KIyg6zxUag9ZlIwM1Bggq0oiaBMIKCxT8Fz9zpjvRN0UzI9W1FtiN_JMudPzR_hMYoCfEVVxxoCnW
+8ulmRN4LxBoIAki6M3KJ-B_DsFd3hQN1uM5CdmQT5w1OiWlzTbIIvjHMEACpZPEqiBF48B4u7MYKfE-7bfeoDKgoEaRp6ap9MMzPCY3Z2Vy_HskvqEBmfJSo
+EdgOP3g-_GxJDEgwOV7S8MF_fU48YVOGeAVHDEtR9cCcvt_GXutiubLSMieQdlRvy88PsgtmmYlgmsjCYNaKgEqQuLIJpAaqTy2GCxpL5Dwn4LZz_c5j7sYY
+WQzCPpGgWMX4qMnwrBlJL83ZOMTo6oTlJYPPqrTEDiFwXv8sOP49S-9HKJEM3bIXoySQ122Gf4BM-3Rh04uYNcwjL2q0DMHsxLeAzysQBtVP5jA-isw2V-Ws
+dUWxDh6AeJP1s_KjCOM0VyVZ-tU7uHGNPyDntuHK_vVzcEEzPfBq6ZiQcSwTXz8BY6zloxX8GGsPUd3UEASL4aIJv72jyeAk4g3GU4xLblCLDSlkZa4DS_su
+sIvL6PTdKwMBqs9W71YspX9m0O6M3nWwG1fNuh1GSQ0P02b94dt783akST-p9QqtNeAhmcHYHpX_nv7eGVoNxO-d0culi3cqg2AhvLmbC5y7AhMZNzsCdsSM
+OGRUzVGFEUmhketDRrUl3rQVNnypyRNcQsQZI1AoiDzGr7GmQ8-eActU2DkcUCPoDmgWP3WZBxsAs4ealmccI_Jm9C5c5yUwqpwFTm-jIaNjUE5ZVAS0qzzJ
+EjMZ8O6bWpvKq8T7uWDVpzUYQ-zTSBwSCrdiP6NL_e4ikhVQLcHyG8i1WcIWuhPMp8AvyLf1ouT2MUluOVotADPRUec5Et9wAa5qi6FPS9UhtHJbICqBdKw-
+EkrbFv5shqMwZwD6yhJTf40nwUf2Yj6bfEC_hDoemIXPyrJf4SUOUEI361Pdig8VeYMPdNSY3jdYqYuq8eEAsVIRXUr3R5iROCdPn5WWmgLA0HoMzSRJzZry
+JES63xlEa5GnkZ_LkWgYZuq-KjdXb6T-Fh7LiAgSOkYuDMH06ln4QO26ZwtXkm4Ais-HU9ieRiEEDiDSoCk_ACbNe_4z6EgiHRm1EE0vXAPtmFGQGK1-l5wg
+1qqiFVVwuvhyMECop88SudqKNrNu4hLsFvm5r0jknxWhs0UaCBLlddzFalJDXgj129WS0fVd1TSI4mOvZk65nbKeg8BbCHbjeKJwVPxgmcN8wsn_r7LBCgn6
+MDzd7O_y4H8zykpgsYdTGY7GonLrgA4EOMARp0-DEviHMY7pOXlAjThEQ7f5RouBWyhMg9voXvShWimyQZ2ru7vziid4tU2D0fJTYONOl47pL2r0E3mwJ18U
+FUl7sMlVAfMTQCFlYXTHobG28162-qwgGUWoVyodwAyIR6NJTtby_ruRURykJEcW0oZxPkcETL7-GjsFrCzU_aZuv7lu3LGVplj7TNqH9ez83NZgx433bZUF
+c0vkoGZCvStVbOimax48_erumqdXrbD_iK6_bz8xnk3kbLQsV2Q9Y9eJlr2qe-9Mc5hlo0GCCgty1ZX7Iv9qh-f0zfWXesNh3RoTemezN9xvSBTYamx2jFvj
+NaNuEg1gRrb2q6fgQTSKsviwlJMoUPPiK5bHLJ3wbAL-Vpkkc6sdtHVM2-5MaAs5FmPPkbexhD8dvJdp0hud0GQa7_FRnzWJS2pU4bUZbtcBRtD_DNzMtp4f
+Zix7S8R9I_IdwYXnHWfOsWCaAh1vfvLfqAJjj0VSf_S4wVYVjR7yOnGTwrcKf4cRPAVCQd41kx6DBf_o2_abYG1x95AsI6g49sG-QZWARmdZ5jxsJTMCAhkO
+BSYKKTfW9UB3M-e1qhTJZBM-cvSSVK9dlxfgxlEs1C2w5JFDW2PevAn-0ZIZ-TlAFEtlb0htGZ4eIcWyoKfv5kEjtF0fvmZymKKJGgaglYLdlqUerVUYraFx
+LEZ4A3YqF7u9lyPY3KXNrNP7V0mgGL9zK3ssvhrtnSQ6blBrHhUilZ8tzvioG1LfrmUkYThOtb6klOZ15YvuJtVmePcXMtAQGYYW4KovCT1HHtaCLnJArI8-
+-kPHIoDqTSqKPzd10sqSDWOMzv8A6GGw7PYvnXMBZpD5l-XiaYJCHdyIP2S5QSdFOimsEA4orkyFFDz-quNzy8EgUlWJR_U059zZzYqrMt-FIgBYLEbYNNJJ
+gzKUmZjh9TtJ6XDEl4w32Om4HaFxS2hpSVsfySOxgPEqeg0LYtfpwdR91FtCnpCN_cTJJrvg2ORkuW8DvDyP_3h5EyPNoShn43JSoLgr6PuPWAWKxajcruwt
+tSDY2xUcy3wmCp13f4rNDw3KhXJ7wJFcEVHDV0vaa90mNn4umcJNrjh6ndkp3EhdZuvBrsAC_hFyN9OuvosfrTcEG8ozoOgEo_bJ-lG5ZT3PxsEThk6yd9px
+a-HhyDflKdQHlRO0fJZzkQOaZFHJpnDzjhdjv6TBtB_T2cd8au2j3S7vDQDibx89mJ06z-p_8GcVFwFPzXYHxIVevVkN6MHko_X4393yb6bHO1xjtUXZCWc1
+NZdDuizUDJbthLt9fU4-gYOOjrbQHqL6PLYyUxlUuyGi9SSjujQetZA8lvuouLtEK27TvRX65yGT9qVg74x6QIKr0P-UCOfxO_K7vcJylhiZv2WyKho6NAAT
+CqKfq-Uv3L_nc3yBY1s70UQ_6opWos9Peb1CWUNb50O_GTz3bBnKrWoUzmDdTA2LupBW9dLVXMnlN6cSuUPuVtQZnFKNqyDZyDb8IMYBOGHHeL_Hbd_vZqha
+qdOhJBdLrNJ0idTzA1qjvlD-57yoEU0dqYmrfBs2wyYt8nzSohkJeoOSFBev-M3IRG8GmIIfx-jXB9SZK_jcRl_CDKkJmRLVgQgJ4SEI3Ib794qNBoe0P8mM
+DmfmyUqbjE4OG2sbEGazDa8qymZejpdURia6Az2CvUrKb3tah1HHW5pEp8bUC_3fVtzxpPnCphJj4lsV2q76JrIt8IEwYxb5Dcs5MEPhSu9xPotemNN0o_6X
+yepsa5HWEnqTOewh-yGog47blo3kambFjq0wLEkFxuqU0jc9AQc79-2H3Xvlhr4aYcR0YVvdTlF6w9nBSu5-O3BHGKvyydEnIA_BLPYDFzxDpetKxxCQ08aW
+vcDKliIEO_oTlrjU1-1e-pc2WyQqaldAlUsjCW9hDwt0nsrqITGVmKiIF0qkNELVysJ4UPCLORFMPTG9gf5H2_AsGXIkORte_rWHtsrPlrmJbgejzF06iAGk
+TTTnmkm3C7bYH5HjgXcsL1ScBFE-qhii6hdr19-r5dn3MwePlhT1cWE7p1npn9K45VX3pNNVxou_5_itx-KOSh6hD86rTbT7VFzA2sFBELS-ay03Mwca37Ui
+0qKcBAB93rbwsuETsQrngBTOKgCs72kv7mH0MDwx8sjpyUm4vLrlmANVmQ37YeXWqgU53_zsNlehTZjxIWHYO-cPFLJ6lBtLjSNfmqvyTJVwfi059EnIBqb8
+L23JXFRxPu5PxyOhpsWf7-k6eysTrX_hlqbJT-MavhygGZkCSf4EuLOs6lBnZ6mI2qfueSNqJiSW-6d_RCPwNibvDjp8KeSouLp2n3qcFQk1yO2kJ_SGJrUz
+7HnfwhqAi8y5bEQO8XQO2a4TDL7sPvWFlPrFvJLZDdjy5caw8_gb0XP_58h8n7jNfSKRvQPcRrsl4iGLU4fIbULtLanXkGREtjJzsCFYGUMFZ4cQd8VRr79k
+yf-LGutfiNP86FuNFtf3_jH5wAPrBCoFtIy5ybLaKMlj99jYCp56e1yqn9s7lkiIY9N5AR9eWvzOE8sf76B-m_fArh-22CC_2lz-ra-DTL3C-zld-KSIhyMd
+OCXEN2FKqVA62za7VXM2CVwD3-6Phy-itLfpGFXPVq2W7sXg9N8pjJBqutyCGvySUGufd3gBuOVDNRyW0SqZIyBivysEcYHVdZHNwE_jpuvGJ6wMNng47Mov
+lnBPAEepw4iNm2KitT5dAn49IkOQMRteosDvkFhtKQv4YoAn9QXa9lOvvNmYixgSptnwaotWlJ8GQGgJfw-tITRr09pu23nZ1QHb657vlqz7gb1Q1eQouEbA
+uB5Qwuf5ByU4g4CzB8qPb5K3gSR0NFtEft6BATNLK4-krcVmnD7FMjhkwhz8HXmkWY9tlcfja7t8MYaaaBC3eRvugS1MEJdIRSXt57QhuEnFdpzVIA_zvqmB
+7mmmjqL0hKnQZK2wZsttLLvQOt0PtuALyuuyfKi5B3T9korqurirQBBMJDkU2Ak8SHsoK4QYJKHM7Kqhqp6vjIZBi7XA8gtlDkvfaKM7c-EkJIGIr5ReEYps
+0IAnGARZJEX1jOCZeNBL-TUE_ECXmBiNxefX0UWeIxsu0AC1oMBuEE3SYCOA3DtI6bk6dAUaFb7d7EuljSdumLZW6YYKYDhxB9-mJ_fxFCjsuIESPxOMmyIE
+xEDj8ZwdgHnw4__P638s0ra_VYoTidTLsEdankHm-fldY9a4tlU2WoLOUi2ibPNqYcvzjBHebmo7WNlsm0umTJPZraxPAHVRjFnMdl_FMhm1QSMDzfD0crOI
+SEFw51oBRionaeBpfnd898SrPWWqsgNrxsU4VJykMiv2PHlPatxPClMgow_wXrgdtApCXT9Bk6vppF-qqamp9X60iIVGS7x7hCpyCEIshvuMJrxMtGLg--b9
+8ntOc0JavkghvVSuwXbfT4r36EIGHzJxDOvXg0ME7hRtejdZpPxeLKN8GG5v5uObP_Gv6vWMJX7FsWTIZm5Q9PHJy7Rcl2Klsbkv_Uwa4hGPy8nxyDiNdEaR
+uvyEAcWyyuEHrgW4iwy1pCvkYiIxmDbbmGl-QtFdznJzDvMF4LtlE7bb6YgRxiRWdsXHfcH4EAPCPUU3KGVCR_FAxWasLyS-w18NWxQ0EqlpO7DoxO0mH6FI
+J_7mTWoVIxvH_ymJm84YJghjPJs9k_Yf3ijPP90aJJrKzlTRxuAQe4F9s0is2Mi0KsfU65Z3CWrd03DVTXX5d0KGJBQAY6jX8irRK8EpI-bK5CJYY_SnQBUY
+3hlzjZz9BwEjIFD9dmWCAYVMXKKHC8NIfsWvU0Lc-xsoccLAGPXtlup9D-E85tQDLTR2RbHZkH-ZVgi6PkDAjFDiN_bD4-bxfyrir4pUh24D4IJ5_S7WDBax
+UATUeubLqWpSI_VU3Rx5bfgF1mEcrxWtGu4g1Vm3lcfEsOMGXDQPtpeHn9El7IUprwpnOU1yDFU6SGuGkRH3ZqrDwwfXXvqGDtazOk8eF3D2w3IidO19Nvl0
+Fp8-hIZF6SyzDPi_LSOHO4aAS5Sp-09ZfvIs0AFVWeGuIcqkQmVhHiklVDcObuYqMUVXXP4r9jZEi3Gf0sZnjDmFdumXr5WXGl-NhUwLZvM50BW-ZSwv3obb
+u6ZSMlRS3MoMzUzwvVb22r27sBKWr-fRG0PDP5rh6C4adK2SXeXtbZBBI4BhjhKh_1Baw02uGSFPWmuS1iyBnOA6HS1fwQ1UbzkOpODg_cCDbSGMJ_n-mFSE
+J4dHtm1vFZrOaF5XBuZuD21iJTt6guRxuRvL8ku3YJ61XMyUX2Saf_ixbhhep3VxeRLqvmHESNLUaBBadAoSIFKH0OYCFDIoPaq9Ntg96JFlOfSGzcWya0WI
+f-9sJtS2qvFlvcDGmtYaqzR2x1INzP9RUNuUVwX8g59I7Idgxr1eYXSHkFez9XZbdYnBWf4ohWfORw5WJdHXtJ-KecfqQHYPCWombAoUUp5BMBqK14gHXP6u
+Q0or84p6IJIXPTN-e7P3uYVOgZcSHqK7hYZAb3V-cRDzfI3czJghCyzCyQbPeVhZ9vGfwfA2Po1ysWH6OkEPdKGwcANSvVDwiZu3BVz61iusvh4lJoro4LPY
+OqfyPHYZzATVvFziLPuTLrCeRILVTb41j6K1h8FgWB7G4ozaco1eF4SNjeXfeXCXkf-c31ghaa_3IRu_l2VIHbVg2mKJtUuiJ1a-cHNd7-SoOypzU8EGwBZN
+mHVKOWoinzX4pIBKYD9Tz87wd3sr8wDPiA2RsEGW_qvYbNPcvssgU6U8kC5T5kAw8Jx0rBhcvVX3O6h7FSVxjSiUYXNXjBql-a0J7M8xW0VAcL9UwIsMxsi8
+BmRIJeMsJ4tt9hKQhau3XCyqbuIVjr3irRBWts4CMF525kOpJmB_051kmigtOsly3sC3OtbtILs4KlpBeQJx99JSln6yvX28A4HGNDiM1VFXNs7yW9KqdSxt
+nq9dta2bpmMGkTzm4bFGyU_KngkAThNaO304HyxoFgGBvbspv5id6nzXIj6JboSlh-LREjhKbCOPUfzLbGMeYngOqOijxQTqQUI6CLhPBVc7YQydaesX-pyF
+zgyJBsvqJnK1ymYNktWJXpX7GHG3f4hggOF2Z0uLd_3--XUVfUP-ZjSnqYrMaXwHzW-9TsG-s1oJdm4c9Lf9dr48zcFhtqiNHzoLNiU-JUlCr4OfJdCzWyah
+511meDYd0e4G6_f7asT1Zv_KDc5LbxkcgmH0hivg5HJPnrlTYkX6oNqLiJ7v_N8VmDcH3Pg3-jNhmcgQRNVwupvJa2LcOqrDkQCP9V0ruZlR-eqFB3B0uVth
+dqqbr_pFeNdyyncN1UHOpUMCkwGCvKaTf6S6Ij5trrtPyDToOTVxWYeU1aZQ2yX-4i5ROg_Eqi8XR3USCMbRXTABLbdEg5qj7i-gFHalYcR7TL3xadbG28Ok
+KhvVFNqO4z2jp3fWEV4m4ie2-Ogn8C85cVOFyUukxNEsg7QMuNCvcxfXifwngsHV2_ulB7bHCn0UvBkaOw24K-Jzpe-qmT5zYWfDsu8TPBSWd0b5eKes0f1B
+S3mzIFj-2Y7xoa6z0FH17zuxXBFAERhMxOmzKdwes6Z0LIoP41TZNfp-CcQOKpnmzyzUF8OhDr7ZopTk5neOTIV15PFw2BFaTE_eyTQ4bZfNkNCvafluM10t
+ya_nuyCj7YD6bsik0S5CvMbJhmMcUDi-cxk0QZno1muv3PYtwW21XfeL-2AFFc_MiFBrUwM6SOVz0GfuYdunlMSg2lKs-j9H7490KGF2IDOTpjBQ1Imqd0AA
+nnBCe-XSswLkEQtlwoPLetuYJDR6kfUhZB-NIDzGbxmmEfJjuhldwDAvdcycxXlPOd4hbXJqOmgWpmcKlx4va2LcJWrcs1DZ75tDg9_RyVhOA1zHVYKY8CSX
+l2u_LkNh7MDeGH5ueRFxCvLuXdC0zb5wle2fFnMZC7vd_Uky00GwNV2qhn1PzXAzp24IAJJ0if_LanBbQ6gwegBCZxlSvb4EHqmtJF0NnOkqiLGJJQ4px_n5
+h5gjauBzrGpcBDKeQMNMKVXdwgngnawsLRhD0fbPw8CXFMrnwED48cejLuxpwWJXut1zqawDsqF5P0aXfJaaDbOmSg0J3ZnwEabUcUNtZbip6RC8eQWqrlIQ
+5uo6YiSWxnlHSoAqOg3PUHBl7gg7YfF89kW2BpwcauGR10m173IRBc1Hf5sG-65NFGlBZTG_22sjDx3u6Oa1DjRdi3C4EzTcp30-P0s6pZZfMqKtrYPfjX7j
+1bki_Vsssc0E_Iz8yYlJOWMM29iWWjWvn7kXm2jO7Fyr1hi-2sB12Vgk6Nys1Zi_gaiFrV5KbEzjhicSnTcs4CYMLYbGAcuzfSzhfMGJz2Ifxe_N3hbhpzub
+Nyg-oieyWI4afjKaA7LkxX7tV0rB-1xF9-R8JwX1j0N2emmA0nNThicI1ptpLdNL_FMDWzvwx0UQK8162Yj5BTPvornkq8zVF2ljS7ZHiQLOGkG12lVmuPv8
+RCxY8bwHsjqo-w30Kb1N4x9mY8T6dgMU3Nqbd7shYfwdQAqJHLjVL1OsuisTxsTzor36HoETQE0_lAZ2wRyJg8NTV3rflrHETj7o1IcHNzXiyKKFlsMy0a-4
+bYM9HkaCyw6T6n1_pS8RZBsQ51GQbYDLmPpZxm6SWOTcGQQJpH8wZGq_I38ces6Fb8efyKuBzNL2DM5B_6J56Kg8qZLyenHvoRpoRiLRdNmDIRTOJhlUSzWV
+XWabZb3900PEHXXIjMEgeQlf7uy2nVctqgdRS0gATq8wxGN-2rkQnCtMYMiaAY7Q1wSo_irhurg5T1VhLtFQYb_aeQ1ztArKMDXD4x9qppvUTLefxNqPmCmd
+LgkqPRRJBj-m-hAXnYUt0a7moSI7708Fip8RBux7PTYpAjUzIW-Cfo4xhrkJKNWvNv0COaZg3p87eyunY0WOBaAtM0BQf-gS_V9dCxsbY8hXDNxbrFaAxYqf
+20lFULtYfHCtiowRvdHKGkYRstdky2INRX7bi4dAZwX3OQ-GwM0quZCUV-5o8wEgk5Svnk-rFJOdKf0ZCQbCRC1_drBnEsEZjJ6Q5OO3ZXVvxbZ12jOkZDdT
+RaMDX1R3mWkyLlr2TfOVGMidrNEoWD0k6VxwAO_A9b79mgBrX2rgvEnAlaE5BVSBOypdfL3oFXd5-l-yz1pPIAQtQp65Amgf0OET5F8xRrl3ArdE7h39j3Nc
+C_gq8WfItSbMLz0Bhk_9DokH4cunQtw23LoRfTvF0ny4j9qJp1K-RVSPdU4sJjb0WFJ8CjVIm7LMfg9KTmGvO8-v8TmsK6FYuvvw8uZiUJl9Zsc44XRNoYo4
+lUPOiH8MLLvnfq0c9sbfRVA-y_CgCukjzYmmZ_9JLD1NuKAP6lNU93c8fesz_QxldU2StTDCRHs0BIkIwGzQTil8bag4LvB2OKtuZNJHIeFwrB86D9Se4hse
+FUXVr6P85gCwmBt8TsDWfz-wzAxfJYjFdpFHtzVDrXMgYbbkIyaBgN5unQTC22K9LEQv-vtML5rdgZjS0xzBopHTslc80Lo3z2R3mKWIWhLK2GSzL7SGu1oO
+3BtTqpzdu-v2jZNOJR5bwoX5mrSGgwm5oscK5jFoSC_ron9mNGCuwT50Rh0wMa3JRJI_1rxwuMH-0Xv0TZKVK6zvk-PSxJDsCSNvUHM-eS5Dy15WnY0U1BnC
+YwEsSCjix80f-3_M0UPT3BigsqwinqkbiAfS9hJpUJ0JR3aOoT0BNechCp1_ux4MAtFtIU9E3V2iDm7751SqhD8-v1R0DUGQLhkleivlG2nV9Olyu5wXBvW0
+DCvrue6eyima5wK-2A1yPvqpDp2LDi5jFxmy-joIVH8I4kGKGchPW_g7952MWbbB40iYYT8e-ZEiyIUthdbls7fai2PUsyp3EJl1__RrmRkntaSJ19WWCKmF
+au2N8EZdlEFSsU803r75J4SnlRKwh7Y2qsLi2m3aPramYyR6cq3cmaJaFtvVXzUyK09anLsye3o6boSe09KSR3mS7EVNxd_vteItK90d3eujZJLT2KcsnmYJ
+sIDrqZP2WGGOC5OfTYZ_OwDzjT5RtuQmKs-vedC3g_-w7PIvnzlT4cCMlAE2X_M7z2BEQUrZUm4DG7S8jDX3T-dpoO9b3UPKXdhYGBip9UEbAfAMcVfMcDi2
+G0FsZkxdi4SWoQomzzgzTLhq9nKaBLitCo_11X0iCnoVDeslwLFxAmEgs-GvhHEu4HQBq3x1hxZc1dFrUzAQs5GlmTcj_m8Uwp03dgdscfuxjliITyEyLgVg
+ObKkq90IrW8Hx9IjDymQqw3aGm7JLssTYVbBZO3-N7TvZ79ILDCg9Xh4_lAKLZJpzSu830Z60VtEW2AEYn2lPAOKYk_4WQ3w9fXqMDwa3cOdmNZAw1HC9LcN
+jZ8fRabMRFBcYcWdR5qd6afYcLkhazV3nlfBRcA46WUxj31eJrHLxuXopggytKUGrMhupN5WI1oW6uvGTR6gmzTfV0TZfn9l0fM8PW4ykoLKvsdmrkfSDVgM
+6Uj9qzEGbmU-sykKyeuSQbluyxeQpI2F2Ggnh36W8dcYuQKC7R7SEcK6jAFMlqOijZOX6uYu11Ecsc7QdjhnK6TJYzTNJ2YuAlpvYVhgfuRDIsB4ff1MHYJ2
+MF6pJM6q92TQcbs3W5OvEZbQpjHebiLDcxkEPdUbvtDjaGt44Jqus0iXfJs7fWocxjjR-l-3LWQN39-EjyJehMs2H_b5vFi3xzSYqANkUcTxwsN2oT_3GQKg
+rlsPvEaBqqHunPO25rNQvL2TrUkEWCvxneZG4PbCSB9qYzBIbX7GDej99A3o65jUbr3KoQR8NSAx59x6DC9y6fI_imVvOOph3coe17iNxesBDntbgI6fKay3
+kxROwsU0yv9-W55YIE495AWXCfOJ2M2yiNrNos98MtBG8C4sf7qfaNC9pmtreeu72W6JybivhJx6P8jQ4lk_NykMPp-o1p9-9yqnKTgVC1wp03BrG1Fq_lWc
+PkEJCCuxKjEkIbeMRQzQwg1P_dSykgYhzm8Nwk0K8_t1lSSrw0sLVA1qdleY1gBOP3tfW-lHs6Qd7qhcElsswpwM0xwFBYbjWS1jz09Tsrte9peJG4mv1JIg
+wHSfYujuajrThGHMhWNPeTadunroGdyZTTm4aYi2u434qZ-KDQzlSXChPifS8T5pUvtzGFTnWPmjUWJKJDdRReD2B6wtcLjhqrUrRw51P3C1Ou7mM1S5x0QZ
+qSGApiMOk6PHkc-9fb7PdUMvWGRfMU4TbK7iwVLUhRaIpPLp-RorH7a46Se7J_eMKBRA6MkemuHKwv2Y4yuFYBxI2FBRIRODF8lYPnHxObjd3LLdgdc62P1h
+3elNhbhJYOFpdQuAIMcsSyrvTr9d2rQnkQ36IhPxcl2iQGZzG821LsnrA3c2btK02kpqlE-zwS-ICcy4q8-u_O8Y5t3DkA7qVypi-oD9b4TpjMNYFYKbPDLt
+VWy85r-MwbsBT-wdfs-MWKIYPFit0jIBGBZn3rkYefDcuRT6_9mj3JmmRe8lL_XSXy4KeY4Px4nqUHY7O7kMpe5Vp0YICx4Eg2RGGeVm8LX0DnmhHVLB_byJ
+hlRtkGAfUx2zFws4zIZYnxwyzjxJmvPYOkgY2xn6kWcyezeUiafQbF6zOA0qrMGbMpJeWQx7b8kgcmleMrMLBkyw2hHapG-mm1l46mdeTu0NrKJBg27MJczh
+UwkIgCh3MEaF8n9DxbpAICc3EZu-J1ErLZRXex9taZPh9nk3IajT21dzNtccZIOXHJmnW0x-SfwAalQbmIP6yGEbV_aMCbXUduCW0gvnTFPbnFMWi3tq1Gni
+vJ41C5rl_mbjtv-Lb2lQT7p_UPZU7VJ23apnRoC7XKsBfmeWpLYDafLm7DwTjDXvJjyr6zbq6RF50JF4Ku6njCQjdOs-Vt44UWkC0oLOvp3gqmwF3XTVzptw
+qIYDLnPV3BoRqfwS2rfr0-CN-JEhdLxexZZWmHUgnX5DUA0awBLRsvtFCzxZJYn4rR4dvEgf-Y3Pkgrmrq-nT_9QhwDi_8T-Yv2yiicF1JNZVJhaPtuBtzdH
+5TtxNEgbwP257kBs9jxVNifYZu64Q-s1CUP6QaPtU1GJhNvBOMH8VpC-zWIYOdUxxGp5Yaz02YrqkGGb2SJXmPkmda563QxipdOktHOxsFXnW3T0yp6WI3v8
+zqS8lOLFPFb2kg5lBIH1JDvoC4m0p5D9VvnaZ6DuwsJ3BQHygwOe71ERFIIHD17DthF9No9zSPNJM1aKMUNeBolIpzIW_MJYLgSQ_oKG-sABFWGnMALe7_qL
+3PcDC94Cz0fDat_sWUGvNMM0f-x_2ZQsRS_lv7zdMVJo_e4QORhnUyqVHfYItWm8IfrN3MkvPHvLQyVheg9oxs72GrgTy6c_KCp1Z4HyEBr51XCLJSxUsD96
+8cSbVF9UWKWhfir78PsIXFO6zNSbETBcTcOJB2eNqo9QMu5EaRD9w4S0KkdMZ2rg0B8YadZ9vTfHShd283CMrAFAbY5U9Sz5CRAh_NbcK11kJtIopYWpBfjv
+HY3UvC0wxfvMjQd_EHwrqDBkH5Oh9ZB0d6mjlXJPtU9oY95iwpvG1CbEMaDNzrIagVBEwIb8aabqCpaFOMrXAyWfRT5o1tDIND3NtecS-WdW2ZcMex2jOLmM
+7xo5RNKQ4suI6QiZEjh6fSm_S29NfG0uQ9K5qLPIGyemcVQCQczl55a4xOlRNMaUGpQuWNSKyl3H0N2T8IAJDphYiKF0ObIl8-YJYXfeWO7_va2eClPIXbid
+tnaqgfK10b_QqnxxI1FxgOZK0Ykylz4FdwhP9hcweoL7z1uaIF-XmRNNC50Dw8HdDl9xVQ7hhhAjxDmIWKN-Im_mJ6yUngPD7cYCbtW4adkCc66xqIBIt2YZ
+mEH8wpfR9QSLKurvq14sI-fORohOHE50z3eZfwwhjVYVn5kZsPb8EApIHnOPXwwX2q7kODnYfyF_5uwmLEt5gPjqn29_eQtPm3Z6iEaS3d6GPcN-Vx5UaRuG
+JzR17eUFwwd4fcJtQkHSFlucjWfy26qDKKd31hpvDMq9urHmcQ3POkPx0Sgji7gkE-wvDYRFtQukREzkwh4j4KkAqNr-0mJFk-Jf2nctMliFI_Oyb7ilyFQL
+6kQAom-m05VGOM9ifniqMqO8y9Z67XbjRoU0fWFPJGUlfUl_yTWAuSg87jCbY-RMmo7SIFaJJvl-S85CvicvMeVRHJLp9R1K1dTy4sfWRF-gsrLxFDjupd81
+eL0wj75b-hXBDYqeFXZU1LBiUmw4hSMkSTfP0AbJ4WuWoKc1mTwicZ7mNW81CRxr1iK-0n9Cv21SRY1ONRcKspsShZuvWjDqcQ0Lz2Y0G64kXmYAd-8_Iv3j
+olZOXLsciF3ouhJbp2Exlo0tHXW86TGtzmA9-TwWbZnbVfcHPIw0pLlPgIy3z0pkfkv4UWyjo3JKxT30TicH9h8JJAfTQG4NjRMwCW1hbAe3szZK6HtNKZPB
+1grX6f7tmoF7zemje9zPtscPvGQeyPGrKpcKR1LlFQcwTmSdeZzW034gW8a98dWmVZjLj5ULD1gc9SezPmEnskfv2thrdVSwY-3IVmq3H4tQ-h0x3FZR1EXw
+JTGzr6yoObcBnULh2WhZpcwyQDejmr9NXsdo4DtyFgMkekSwpnhWjDkpWhPg-bieghcXhz_OmyPljkNdXbu5cb3VLAVvaeXJLWduoz_-ehH7qrogubke1BGc
+M9Gz244HHBctQzaetBwOard5e4GaUtV5lcgAbh48syMfFOQOy0adhUKbQLUwYlrh5lIGC6I-1HNvSn8RfLDVf0Yw7vDhude0ng8SkhvWFMI1RfovgjgGDhx3
+46R1-K5Xma8WVR5l8xjfWkKMNtRu4jWhM06vOgnfzPqDdejzhhdfMJXqjbXv_v_rTVgFK_-kO5rtbGt7dl4PZcW4SYTS4qOuNK0VrNl_Vkxk643qAOR-aMCN
+JwJ3COHh74-b0ys37V11O0Uym5Kb_kjd5OuSveiAfeWVZzEFmVChpXm6DYK9xruHnMjnkh52yLOeO7GLyRzj1HBOVHXVqXTMsofNcDucRm-8UWc6OWIHzlgX
+JCqs50O76t7mIUiK0fbYWK38odx_z4MryQvU_AQvc8sAnTqsMi1Gbx18lSjaxqQt0A_FfaEhupVfozMCjJLZLcXEPu7o9pvSeubEJURyeS9ouEVDOWpcLjHa
+Diq6bGUGPyKECIWK_KwaSwDeAU2YEvMaRx8_qGTFm6lA6zeoLZmyf65OXWgVlrmX1-kRszSfJihWwFfKtvpJO1ATK_iYbZGI3X9mhYrVLYO5dEfuA04Bre-3
+Rmm7UPKT4J220BT3y8i17T3sr4UytYknGY8Eqke-8VH-CNXblLzWanWHIgJKDgDMGr1JLj5z3_yV0HBT_jUqfj885lh4EXdT-LDAmDZgOEYzgse1kwhvSHWg
+Asqu2SnVxWvzphLCeI5Dxbu_W6KxuWmPXViEqmdeYhaqLVbSRQavtIwXRz8g_Fjl3LyveOv5K_CUY5AjSawlJ_gjTSMptg1gpTQdmMLWlBFEaBtw07m9DcID
+y0GFEof9Ayt6CiK9ge_D0c56uInRjE4JJmj5OwFtT6qgBgDx-KkAixfna02s9PZ7RUUKskyKBypoIez0eIyQgZoogd9Iy9h9Pq0GWqMvjM17OxAlRTviWyOm
+CTkN9KD3E0N1N7Y7Lqj7LgqVtTpB_Gpw-eJW1zYi5VcCDNVmZIqOjC6O3M0ZPvH8R3ctwfYcIxE3bZJGlMb9NA2MYu4-IE6eApGL9uY9jEYlLc8lZuz5Wddd
+PaCwFZJJSob9I-yDDXltMoqJEV_MkrH91ekG8Ws0CvbGKKRHPfn4_Aks5Sw6DaYjHRrl2gtPhIT3ef3x_P8d5PlOyI-CRhS_OkklKBgLqH41F9UHf0pX9VZ7
+WAiel2BTjtuMRAJiXTsFzG7doCkmsG9FxTh_DDG0x4iwazSgNM3A9pJzXnQ_epnzlzn34EeBLidOP3-wNTrdwOU2_LbRfovj1btuo7tG9zj8H1mqRej5zfac
+enqSGkkKnAYqcWHZwz45ZdoOtear_oKCWzY1a2GAQtkxJ-34qnUfh_t6pVXDcuAFKXfCQGE-vkp_3Th9z4OeaqcxsBNJx9PYhWrOxINY7zulUTJZrmG0zZuJ
+XlUbosDd6nzO1N1EbKvES7kym1p37ATalYh6awuPpl4_C_nUjh0ro3rnKwrOOcVwI29g70NtzLHetqdqiQIsTF2eVyGS-5zvJGD4FUu8rkS6oZMPcy4FtJeo
+TxcAIAoWxT4cicS2w_j_O4gsEYgKuL1Wi79BtWciIKcXtIZXOeEysE6B8W7-cB8uO2lOPYQBWRkHQ8sAsKjdJIm50QRc2bwGOWMyi5qFm4Jrs7viTzj-sa3z
+LGRNuiZJv0VTWmEduhedMOp3c-vEttMBsFBdFlcGBL_HXh0zzY-X2mBYu1rDcuYpcdJrfXaLT7mR4KagNAH0asqTfjUOWklzzIi9Tbqm8iWW4t0pWfeNowSD
+D8jOkr39oinkZ_EKEAeBxMB1_5f1P7FNZlWWfNPtqWRgJ6OxCEh76rSJq9EVsx8QN2Rd0zUf2kvNUNM6s4gib4iu28bA7Gs_MgNaOUVBytWoza4zXZEeRMWE
+rmCrLv9wqLeWztqUBoDgRazi2uISzsYGr-pFEy73R9idKmusXH4LcWemSX7EcaDaRxVeOnT6lER3eWPc-2j_IEenWgKcb2Wtiz9cOZA4yJV8MPo98Tip-Dih
+dbt4bgnXrBkulOfJefYBnUuRFk0fbVzuNXJ2DAr8zyrpPTPG_jno8mNo7-IUJo8ED0MMiNBRJFnp9XHvwGHAbaViXVhRhuF2Q9sNldA1SvxwK88lEkSi62Zq
+HSg6K1FJmX03hNfy-D7tPAkjWbn_vcDP3BdBEAPNKZ9XGKKsVbP80ZGiov23M-EHmqa7zCePX_c2w0Xe3CJK2aPpjciocUAtm5c37l0W9acvaiO-alD0vhon
+TYjVkPEs7xqEaFzq_V5qsSG6SRJEvORcfE2v3F5-qorl4BSEYxVoCjXOjDdIPsWQu8-XVKiMTg4kWIDRq1mP1Cc4F6DNy0-uy9_K56w0KRdLgObvkAkxN1Os
+vFKQqdNGL4QCQ8XhZ7eKW7JK6TvWZZKPqbfH73XIqzOs0Vu-CTW43s4I25Ycd2_0-nYMg0KK9-IosRdRopgAUXxtgwpPIpx7zrvfPynwo3xrdHhxX6vju1Qh
+7G2vv_flFYCfLbtja6j2Uc2TFIrGMhN6gFylSUHlsOmVSn4j_EZhLXWBG3FzRM9Q7iHSAOf9NYF9SsgD76wfF4YVT7xNfuTVc5XYnDt_yiveS4uLBb8vHtlN
+2nfj_sTDQsGYbjQOl8wAu3MvHvPn0VV1UoWLZ76ZGGajyrMuYQIIXTS17oJsNo8lzupjZ4wcx_dH8G4uDY1aM1ULL2ox5WlobSn0CKLFB6SdsjzD4ambDy7Q
+SK7OLvDj8Gb985NoOEGrLpmBt45vb2Kq4aqfYCpxBpan9DcGyuMjYN0F03y9oGUTdrkKqm_BD1osDVHEPN2YoOpWXNNytQU2CCQH60btBF_CGMlKUg8ewXPq
+pNGDIzCy0pD-GAh9ERGu9fLHweiRd3ozMn_0tIf6s1JxFo_wSs_idfq4zQykt62N2wPMLyxVxvPUv0gOCQvn6go2hrsF6mrrYnl2bxtCxnYze0-96eOUCPh3
+-lGjNg3uvjie5ByfxSJ8626u6OOdf9I3N-kLImfYDCw3oSpP76sJBqWGHdQ3eJsNSK5rfzCDqRo6drb3KYjofxga1ADdGacsC8kewUx-YDKVAXbeTDhllzUj
+9xLmw7yaZAb1Z6E6kqQ7_7R_cQLC-e1zic1IehC8QDZpEkGjpA_8Y0NMSfhj1KAZvqf4-KOiPfLrVwoi8a8TqA9DjTmCRJX8G6zOcaSN_JDWafHbEH1OlNTz
+asvW2YZBjVsBnrmCoq5OhaP5F_F-Cpt2RQsYrRYuOYFb8NXxU5Srp8qe6vnNsKaJZfMyA5rlZdydX3DLFM0v91qYkc5CK35hF9ZEr5CwEMz9eo20mWfhom7I
+ec3Ixcl67hNRLvrm1GzQbx3RlYCwhNBsMtkNVY83BfAyp_cItDSIb8Fd__ArvJHEFRPrU_RBF-2s8t0bCzZei5L3ppwzzODsqNkax-PDTg2IzrAg29W-iwqn
+RzJxFWgqHSBaKmNSlWUUAhmSrJkMnwBYcvWlYtP41yWQGSzxqty2K3MMZlMwDpv4x9AWfrkbZhE_ce1Pek2cNzkrxSmV2JFCq1HacXU-LSBk1DOUjAtRtHZa
+jALfRo48BRBe_rbF1YFh047mSEyEpaqHNkyad8WRVPwb1NLWblghYtJaQOAB7kgaDKyzA4x6YF8i3C-E5lcNH0cY9v7LYcskWipDuLmZxlB80AD5T6YnwjhE
+0MnZj4aY1XWb3Sa9nIXn9Mu9wa3gS5tydTiLmVhg22PexQtD1KtvGMo9ErKR-yMrc6jlkWyA6YkJ-mNM-PkyOp3MO5BhZXLxyEChqo7iJsSRg96ktgRe9UeD
+DLxc6DGhrfjCmZjlA0Alzs8ma2idl8gb0e7LVxqSMqcmbSXyO7DM8_4P3H7AyOsqCf4cDmZEmFDPb6i_QaQT8blKhHS6XVszWVO5zJuAjzpDGQdE7d7ZO3VM
+7nbSJ_qxjTUergXzhPd2kgkFWDEhxEs_RQvC6ACxYzJA4DeszwmLBbNFEinYGvhFKMfilaPaTPAkibt9gVc5y76r5PSaqxnBO7IzyyPJGzzKzfdMa8sMDWoF
+u8w56Q6-N-MvLM6dpjc2EvcfedHBwlXNi9z-2HZlTNVcSIc9dntkXrAQKq6hH07hBGI2AB6BaBOPOHD42GESbuQ7CwYTGwIUF8_LsW3hxxJkkht49x-BjpsI
+Qwpkcxrs5Wgy2IQiVh035Egs5P8zrluftVXmaqbcYDhQ-yG5l2qLOcrFr-Uy5JzsIZXWmOpTBD5jEiKtGymQQj9oO_JLrfhhCju_wBwFFVofFgwwrxdaZznz
+s2Tdl59LX2yPH7hc82gbpHNN3iuApfIc4D9p2162JrOG3Bo6A70x02pof01MEKl-JXw3FimDbI78OctwIpvBxkK77ZVH7SYD_t2vKOFv_zuq71d8SAlf47Oe
+09sVtZxOsOTf81UZF5oxGjcrxrlU3Zw69Nto6trbrTR1Q9mIWBFn4kH8ejd6Pimf24H6yTWquGIz0uJ4r6sCBwQ_vQAG-sAbaIw-fSP_EJ39NmUdqWhUAeMy
+MNvCna1DTJ2OdAfXG04gO5ervgIFgP_IT4DbTDf2IMPwZf5ME0jSB59fIBLE82iHUI9zdI194s4HGFIY-0bem3CyvaUeH8HGRYKkAgZUlsdyWVi7-1XdFw3-
+RsTq81rt88Zhds5d2Jcghsah9mGij6WcrQa_3-1TUZWIHvsPhmN0kOnfiAWrkb_KMDn5iiCQ4j9tQfRWSg5xnnVr_SnF8o99gtgxE_FGWrd466by5ioQBqfl
+8PSzRl5-m407AvkYJbkHJoPkqXpx3d_FfcQKSTN5VVP3gxUInscUDMcfwrWdtSjKKJi8IpSXa_iu49dyd44esRioxSdOwpgkSaiNm-QlRsT3zgeaTqTxHv7i
+qBy3I4Mrsb6_9mP0m210MgLzfQKwIq2s9qD8y1f4ro9TrN3AmvID9huy7govyskTPzWEiMzz75vVVxU6qpadkXMKFRHGoLMikxoO78mu5EsjMvtCrKyoZRf4
+HI_0Qixr7bFqBnqdMy-J_pJph_jYf4el6eQjo9-JXLTL0nT1MbbVyxgkXYARiFXWTVaEzmmRMqJarQUVu2Mu2JTEAGNDFPVM1I2PY98AOHJyMUV2dKAeXCxm
+wpdctZHw_HOwFDWQwoNMl0DNi6QSJS2VrTFdagKWqdMLV0r4tlUgDeXWiQMvg2uRMDtgU-Q5ElovYn933GVHdMbZWnaL0zEQ415dAnCZmRu_2NBsQShUU9CH
+Abw2Wky34vPklmQM9AetalauNTNdubOa2Q3Kkb1W09jWXHWt9xoRRRGwC2WwXHIo6bDOzJEeeK6arKCQ2Su_Sa9VAtf6ZtedfTGyI-kBpHJ_cAFnpawgpF_-
+g3zsLzMhfx5Pu_tjwdYUx-h4xLcDWDYDiOSWQzPa7qlxHBX312tUUbV3xNA6G2pI943L-QIKhIOnOTjmsZjsBPe7Pj1oUYLpYqQHwP6hIpeyG8OwyDyin-rT
+Il50ALx7GmZ4IiOuKDH_8dG-V4dPfiuxr3V6wqXR2YUdjl8ZLBk0ptbe8eLoTtlqh3x7PrudyHBCPLomdI4Kg-S1qrj7QIGk-Vs9Wtq7Inr9nRo-1mbn01Qv
+FqERy6Iurcd6p3PbrfTn3iSea_PBbnzvHcO5nhTg4TeK_oNn1SpR4Wt_UqzDdjFaK8L90Kr5yCSOb0rFjx8iN0ixHBaoODmHEKePmuB9rJpKKUCYfr_PwtW2
+6SVQknvt4ioCWhi69ZAfGnjlCcQOkHY9M0Eurf6D1i-dB1z_8YclGfB9jEYK5CYK4Kl6_lBFRyuCVwubHmiQMkXjP49CcJp05viU3qnchNnmyBhiXxMMJnBo
+AZueZZEUhEUT3BbFY_6Pg0eZw9-jwG-Y923LOqN5lKkVkP2AvhgB1TFU9UWz7WESrx-0ZUgdKd0RzrB0yAXUs4BqrtkJer2Se8M8NQmYeerGwIFXG2v1RdAn
+L_TSwz8H6e0RCCt2cI8ikWrb2On5_oureH_YFME_7qNGEISCiBlsvKIljbzvqUtMwn-4XzPJ-KTw5CLBloWxkxlD8O4XOQnDyu9Fzai8WN7Twky7YpzBxbet
+SuRleJOwrHcu_6WW9KuMq9ngCk0Nfhhyozuch6dqhm7N2Q7xu3KQpAlim44RWK3a_FAapXEXdzvzWnWl-xoPPNEpvRvU-SVJkZrV9ZL1t5Vcw2wMLW-9uwSA
+YrjmQmACmf-H5mxHFx0aaTlUeg-t7iZnf_GO9ChD8PGcQnKSZUbvh_kXEesLB6c1AV6Rvek-qntOlVCtGIghYMHZhUJzU50-z9molQwynExtUvdzo1NGau7D
+fBlbDFca000hkLcbZFV-I0VSRwvddnWqHFXHLxvoxFtWpF52p_ja6SK755ipDgZ5d2XkR1Jc6TkZQcf8vHGjpcPiK1fzg4P6v7FHxfEnGYqciWpH1RgjsCGH
+RfJXefZ1vqDvP-UoLWM5sA4eAt_P5VIYQ29QRoBGr73lHyve2-y-YneE2LMLrqeZG3xVmbuEvodTguCouiYTdwLPOfCzubD2K9sJL-fERQCfuhA8c95n5iEH
+ZnRQzfWZAZmVuxvYLPJtJGWCXrDfgjOQ4iGqAm589YVE4jpVdhjUENV1TM3cuzjdHiiwNB6PdiwDdWOBV-VeU06f3_4dtl4CMI9Etf2TJjSzZnPuvYE-xRp1
+mT_HC4GpwSSYgH7fm54AG6Kb8rZYdvYq-lVtZARu7Ek5OMvxWGqxg3gW1nQTDwe-YilxHW0DrRqdVTHjV0pU4f9laBEVcyaztoWQ0Oz2GSJGM-MkEICfRGyT
+BPZCJHmC4BF-niLoQoTMZA1VT80ViXI3v7AKwPbvZQvQcLvBtuZxi9ljZNBF_VAhUZwX6AUa4tB2VAlUHilOGikkJbwDvwgeH4v8262zkVAl4hkSWYPy3hD_
+PJi3jjm8zX58qCdWCFwlIhSM85BgJmURSzXmPa6THVfCPSYl4DDPx8n21HEsrDssMmjqggLU2y9RHzzEbXnZYrcJRUrS_gNfPd3cjWpwecc9DqGsEZE6tBIF
+TgSJCsKQ5NHLyGN_FF85uwkCn8evIbi0tlSW_h9ZdRgGjLIbLYTqaZupINx8NG5HTWb9_YaPI11KgN_79F1tzUWcyFohakveB2XsbT7jmaRtk5AAOJwc2Gey
+WweXChC96zR9pDd4l2EqrYRXF56ixFTUkft9-hlkT0Hk4-S1lf7w0NWI7qpP2wQhaMabHfg9oLThvVx7aUpOIoPz9CxLUWFM-U5dGWHkO8ASKHu44_D8IVrH
+0T_GvJA4Z1lqAlKRuEfYhmEHRZRCU7K6jH-odVtVXPr8dDlAXVw5APaXxzT_afhA7KgPriqqzivdWos2mj1SDNmYVik0Rhbv7kRaLow8Mk-ktw5oaSTu8G4M
+LFzcvUPtByE5boiWJ8hkLFzNxUipGO-CLpavZvrmMBcVjPdXfvFHR0LLaLG1aOKjd_RAld5vacyisbR2TYPrLbWNQ0JjvM1tvCZMeYRGbJp-s3jiZR1uGSgI
+qoVKm6VzwU80zasX8hoxrClx3j6ZbBoMhAT-D02mz0llLnpVRDJO9o8GNAJ3CESsl0BYF8ZEMyAwqcBZ4yeRt3Vdo9K0NZ_PcpBC_eyzXZeRVu7rzSJXFg5o
+zL1Qy0usrucL1yyclz0sC-sK_9JLMt1Nj6Hbbl9NP9qYYZByEBVpvPvYN6yE4L7XDY06oKTE2CJt9oFUuXPwVmkGdlcmEVKja3ReJyg_6Hynab_RtyObdIJ2
+f4hMHqLtGd7mpLetbgpQzhTkLGxGhrA3spsafQ3ShdkFRzuhpo60WOWiRK3EbiIyedmSwiFBnG6M31ETVddBmYcViRkVsiXdSvD4RUmbwRk3nVhF5U5n7Nzv
+SPNlLtA3Ss1jGXGLGCVju8ScatDD05SSSSJocY99e-v96lyFtryENKjRTla6I1HoQCZuAiyPoSU7yQkpEbSRIfXFPi7gVxZv37b2Lgd6hm0q5wLXrqIgJuYR
+RtmjvDB9va_WLktMAQZ7KH7P-hsOGKT4TESqdtcqZP2MjHoHwWcrroAScnT1FaEWsgOTcq1OUJA7ITcXf_S9c7BI8Ec33Z_NtZVaDu_tk-QyzVPofg_YeUDq
+zZvnO66YR9BV18lRUk7oy-TqDWrarra0dLNzBqwuGNo41vCriIL9Mw0TH5Vd_5D8WHUkm-vw0N4UFct7lK56x1sqidZ_bxAMv2JMOcoSICmKLqoZBsPIJHVe
+I9hItVp5Wbde63QPtZ-FVJCFnnw_Mpl4NbKm7CZHviL4-irTyskUljjpZ-_L38gs4boJrATui_IfLgQwuTvLHGV1mAnhygjbII183WedGXLahoAG3h8qpmlI
+0o0-hFx8MaMPXpXN6VyCqoVPBviesDbpkeXGJKl7pICArQK334wW6KfVD8VRFzZjRLU7Js3S-HpAFlaTSsOBcW9soy4m-C1KJsAvSdnhazrYzw0-0vAfTK7m
+4ZrslsP5g-YNOkqjWpX9V0TQHPTEvf18vmWyQTMoZf3V82bkeg_fndjIucVTp-agUo0ZbV80iZOMou5iQGNW1mEohxsGlRJXHmJx_yoVz0Pwv7eyc-Xv287M
+R6tR6ceIdh_JF9f6qapSUT-gmWzxEu1eqImvgsgzJn4Vp5hR6qoqCXClYhtr-NF4hNwCzwBs5-3UMEoIOewoiwkr4bD4yM-sHXDAcuqHuNeH09u33pMkibhT
+oz3QsBixYYQX30J0NEX80mCBMH7J_mrlQFgSHk7mGpqhxekQrF-ekPu7SYzlbUbvbcdOqwz6CykHt6NhkF7OIMPN3Lv8tCthK6GWjgqS6-6Iqg5WgU8oH0Mg
+4hIXGLYZkR-kwt8YAexVFBciye-PgSRFJMLpyEHVl-tVW9oammCJv-K6p1mU0JrsDRQLa2Wr3bbY0hG5eC6eh4HUkOM6UBKhhULxlcO3ugbq5USaOhgSgsbW
+7iEN3Qd7XonNOgoECv3SSFJ1FJ5VSAHhxSWpVES07xSXXxCz-q0gsoe-2_HGdcgEg5IJH8OMqY037a4hTvzJuZdqstDDhCbYj_XjrXRerzJtnFHCN-VvH5kh
+qX04A9OFU48M2s2a7VmKSBgFHYlRKDv3EgKwnnnh_tmreME7tb5S3qDLMk0IoqdkHJeX8zRQPaPymVFxDQdvgHZADdtsNCb0iyBpDILz40btNegwX_w-jymZ
+uVoNAxIZpIUmLvhkwtu9ByvMVQR7h0WpuKi0U4ScQ5cB5CjvMdTi_-EjjAoXEvul51vh0PWZkDEcNnEV8m6jKUE3AsDjx5iOJvND0nUIm22iX2HDlY24QpfM
+KnxrRSFqL1OB38q6Aomt8muTAjqAcUKqanUy317mLqGzHQN0hn9nl0z-vypAQD7XFQratj9LDL9lVPfOnI0qNLRz_rgrdd2yUKIu7EFKqHsDgRh-6c3H4FMC
+VuOMUSoSRzZPZ-4j52cCsitMksaYcPPB2QHadaRYXYZ6YGleYuhzgCxHGL4c9CtzjVeBRndP7Ly61mqQ0Kke0-KEcYH60x33neBbU1_W71yZ2IDAkbanY6rL
+sXHKI9R0UA7O70--kJ264aKpAzXwkYhOEoL7ESIGPOTciqOi876o4IW8p10vjuw9qDNqWck_C9GTTR6GbuLX5-xNjBVyoExegDfrRHCtCXp1JgQiG4sWVJbB
+UgCj-Z9tx_zWqfa5Md_5iBZSSUzJn7a5MPLla3SHv415u-RX4OSBGvXye4Xnsb_docIKWHVzsy-F4UOYejKQq6p2HKPIXx9GM1D63P76bPuc9E38y6zJfdRx
+iGytqxI5RFELr_Fs0uQpqUspDM62WKcH4KAphpkp40PUWRfw0xan7t0sP5AMWMnI5ohJZF9ft2RjooV2tsJLVbDhDmTMf8VM_b57VRu7YCmh3ym_7jXLy1EO
+e-vciBqHDa65Y-6a0iDvbJWcfUqhDbYaHgPpMZiN7FRA0I-W4EIuCrqNrwHcZ0OaLlpa8LWsZaKzpJN-Dh7_bsjWW11OMvVuKR7n1bx9WoRWmVLy0DXKtAPr
+W0kL-mVoWvhLLcZUbDQKY5iwMRd36Ozr_pizZIq3xbb47PkO2zABM1X-ys4LuWuF2nPTQAKjZ24hz3pQ5FzMRtvgaQ1W6W8bY_yrGbFQ9oqSPI84JRrfYW09
+NSRZ861PY9llS5Znfrdo0uUDu7RfV5QaTDm2RrV82do8iojyCnsXXY98AARDE0OdLGQegH0R_2dMpSiHoxOgf5EkwCOrK3bBTBtFb6wvjKuUiCrBnAN65k_5
+BtiT1v6ZsTu7EsgWF8Evl_kOpdsOOGMGDxqT5YVectT72WBBuEu9sEkUgmKoMcSTG2JaA4woGq1bivwHlpWGNm_uegU55hwl0IazibdnshBEvvlgh7zGGm_l
+WY_4JQiyx1VUNeX26wndRokOs66adaOZ0uEk232WTT369EGgBs0UBNdSiigGgqVqu_Lg1-2MoczekCHwL-fVZDfF1zTMSLDQUt1FGJ4EjVMUsLJDBTc_j-SL
+Ez_0gS_oi-HLF0yjoKhMYsG32KTumTGF_HXjEacVlev_Cjxx3isfnQkScnpNYb-S3aNMUWmEByY93LClLsIqKcKz9IW-8Pq4rBxsIhSZKXJBX02seCaIhiW2
+Y5aRN2S6ar2gkpZC5D37HbJhpp5OJaVcL1hxSxkyjixcN_sDBJ944dG4rBbmqC4Y53qdweCJLjLh3lbfssVFqRVqI4nOX_oERa05hu_0cbj8aCbgdqRDhFHa
+HlJXrDLOT7dXMK4dKMYq39G_OSKGihW-0rjaVTwHXqRdy3TMYdswW7GcmrGTfa6nkQnyl2KTXteYMpGX3c0U3SxpkPnDxf2v52MhsgGEl8ELrfg3_sxUrUKj
+OLReQ8UKYicp7-tF19Jq4ljB3qK4hBqRMNDZyNmqkDYWdUpYZtEFzA4Sh9D3tk-JdbsKE1Ls3y9TuLJa5O5Sof0Yl-MS-W70daA4V-iCeDyS9oM8zdMP5m9N
+0c8efs6mQ92cMJsTkxIWbDJ61dqvyv0S4rWQ1DKV9hyKT5yWx5GUba1k9N30qhYbh0iHWW8RfKkbZRQ3NC-Xw-G9GFHDFd7vFO0v8r8RiK8dvM5FaNL4bGvt
+KmcZ9MhJ2BccbXEO4YYoObLh49xQSPk4aq2dTfyG3qr1_ZNvk_3tdzsGhtzG8VrN3IdPGgTxNmmKU-Mvk1cyzIIdJLi_fDUETyAN-7LIqnppZsNvF5Fl6g_f
+jrXhpt_oteX55FvRnHbE2PZBfzOMpBQdRh1sVYSVxpRV45Orvjjx37naeWPLbMXci7N4x_KWUTZcWXCdLPCnCmU57TA0BTIMGtJKlmgo3Wcm_mn_RSANOtSm
+CakBQqibrNeq9gYXmbd790H3_3Jq0IScLeNNyXIrAk6-jgS_CVuX0NbrkTdT1tbKvkUpcexP5tJZ3g1tx0MJ2O8YuFwKKYPtj3MOfaev_7Vwj1KRhH2WO9p-
+BV6fOYfKkRAdunnc8_WXJK0GiahaoKw45uwPwvnmHXrrCtj4xmEjYImpQz-lBWfdZO8IUPOAEBEzvdmkOq0LwSgeErpcuV_-jqe0OJl48g5ERplyspSmmPeH
+62GigrAaYmyzVUcRwvg00zb63THl7RbhsM0YFSplDXTOzkPYi3vlgrZh2QTUD5RGZDYWTkKCrzXyJUWMk0U5cwhiahSRhIVYIYc5wuIVcfx5YTWVEYZfgAtQ
+WgiMxUBAlCxfocsOEERNgE8OOQnTccR7GqnWsx-Hn9TNx0FCrH2YPpkoGFeHRqzHy2slKmc2k-GtSbE2p-EbNoVdoP5OIbD1y3EXaFxg_bNwSiWiZGeShzjU
+HVY1jKkttm2ht0xlmpPgKUGQMaeWx2MdfvwmQfv9nGiH-NwhGFuql0yfcRxjf1gaJRkASrb40crQN5fYVu01JPQmyv4GJ6M73bFjnyGIvpKatuHhv8ZJnRG-
+EOCYCONxZJx2BvgRaSvYPTJ_bUFAC6rugu2XGtygaZbP2Qw_hJeqfzrPPiqEBuu85WJyJLva-3hEjKcHv5_9_zTN_5eCPnArkA7m7grJ1FNJcVrNwD2dlugH
+F-6Ry0_0lZUL7-BCRpvZgwGZBnacQB2KCQ3EpvE9HWrdw3gZuJiIK_MvzBkvf2LL-3RV4aVxuMfloKuf7RBiZvwQAC5TIVaZqI7j_rjQupeymaZzy_z0USLo
+nxPyOKapt8i3tmuSlfQ6VxhbsbW-9Fe2rPq5vjdnlu-fkxDbTgBzm6_24N5kFFYjncvR03CYAsJFuDfXFAjiWoABgfkIqJW-ChIa68FR8YTfcR-K0k5VD4Mk
+1bomZnsf7bdYn6SY6ugkl7m-BWmBvCG3HBWR_8Ysj_W1oUswX4HULPNtHARN27MhvfZJrWKr0rQJqaNMui21_ZbnGzIRl1XwKUAdOjr0QqfCxPq6JHeKYiT8
+K9clj5nMN3pEOQa3LQXV3D0u4sJxkdpC6BmNU3oMnlAInaoewsnxBj4Vay7mT8DnVCBDoXCJ4Ko6SitrRIRCIP6n1PeXofSeX_q8qOjFB6FKC4vePy_ZyUnf
+uylkP-B2vlgmn2V34QsvsgV9Ig4gz8UbSHDOHHZy0VDN2CdkxVcvGCbz7Oa_Gdkx1Vuz1rPEy921k7r73hGE-rurTgkPS_sg9tbgsSdShzWEHj_n75tbwzQn
+tI8Du-l_w7MORLkKcbGGOv4htIJDZCLzQCzepTj3d1jk5T6ioz_CKw7LjJjShRtWC94IilF_6CXMohfHxvGaKENvYEiHCWFSAWB5ZSqXyEa8Lbvm_iN7CThd
+CTXqPXLxCsIhSAiTf6IExPpHyDFryf9KGkh1gix-fdfcnLsbk62sYjbnc5H1weIkjx3YfLEGQJANxFwYTeRwYX8V75yu8L8OVbd_-xAqaSXeFTc_SXs6bC7Z
+WVHangdHNQer4lDt_qlcvi12pYtMHTHzSCv74gF4WEUCzwFi3UbtRIWL4dYe77t19E-tIEAQj8d69n5iuDfWGlVkSuWdH5GaDCCpjqf4Vr1DdwUA76DcoNtf
+6uA3irKlrtfsZFm7-gz9BHqvm-IN1PuWKpISRwMcDFj95vDYL6sXbYF1nv9QpPssMV3eis_ZL9BRALytab_7KQ6AErwcRN-JU_YHAAovWJlYaJKvmPPF5wSJ
+xxFy0AyunMjsX_JcHsQpuQn3RUWFFVtDQa-qCTKEropQvOE_ARnlISINHEtU023C137547VBEdYbGeKzdgwq7fjRZbgQ__DcRdT4WvIjxEYQ53dNjFJMRzE2
+XKoO3DaANiKmL3-IJXsKo7bBks5fAz_NDuvoSPEJ5_qcavEjtNtekaZUPSmUW5Dr96xx09BkINhz1PFfd4aEU_jlGHZp7MdN5tD1hOAdNQPOCUlgzJENfywF
+woEgFbB_sk43fgs1-UsgnS0BZ0ONpWHoa0Uq__g5T2pwLaxfPI6tRj4EpvylSz9_r_rqcqejAIPMRR3n6gFm8kPCLOcPqzqNJbB-UWIbEurFG8Mk1NvRLYWC
+aL3J-vnRedZdIzEVHOdVp2vUAgM0EYtsjbomE65TFLv_TPl_2404-4gtKoxhznQC_NsZcKN4iQ37oHF0fB6RWtd7ZYVG97Dzof4oiA2HOB0wEcwdooIxnqAE
+6HokCFo8_NWK02D5lXELRMcA9hLhUvyF14CGBk4ivjOdfwFiPnKBM6ycWgRqEEXI1iKcxsBTZHJQJFx7tg47BRReq1WHl8fMM_LVT8lVxHjKK4iNtEKWNjQr
+jm6wb-Jrsb5tAC65-J1baS5XWgKa3MT4ngyLeU-8fy_kJAnwfMf8pVZOsFBPY86d7uHn3tf2RNUclyYQ4MauCvsRWbIEXz6ZnLTbJizfa9y56S-1epXGLhgN
+ZL9ahEixkyYVmMfnoREWKhSXag2qfjNaKHiFXgMvTsKp20MbhPUKX_oAMmY6mvl4gjCgpWAV3xyg-XfVn9pMUB2rP9_97bWEtVcZuCWbFk0Kxb19Ssb91EEb
+XDmreNhoFJ_t8s2u7_aMya7pX56xYGlQ5uOz0xque0yQxEXmQ3fkgzj-DkPaR0C0GdkNi1x1cPEJ775Rq4aW1fnXLytUwtsYZ80XKQ8fdo4tHDG4UBSvqszV
+DZsJvlUzhEEOc2yWQoV85FiWT8EJL6qFy9mPaCeImCCMN4MI7LejgDxTl9CCmo1bPY3j2_LrUEqaAdRQjpwWc1G60ZUNygt1HOUSR_8oXOS-oYJe5xTWBtS1
+IqbnpXnQNe6z4s4nEi3oanU1QR0XhmASYIGU-yalgx_P2HG3BaZdOQ5e3Maft0ZVwVDRT5QF4tCU4v1uQz_zDkpPZ7vubYfmszEmRuz4VupsNc5fzzmfioRx
+HGnVYC5TqnFcl4mCl2XDr5DmhlclKEkSlsBEQhII8pLoeAfw0FrJzs_WCQmUjcrVnyDNBWyn3hKFuCWvQMv1xApsiru9JBIbt6MmlzvAAEEwtSeu3wtNd37Z
+oU9IdInZqQLwQDyjCGxL6RT6Cg0_H-lSObcP1fQkKkHcuk8qxjDC1LSF_HPhCI2yKBh-x67amgRSL7m9oPfKFE5CGrPaw22DcVg9BQgzqQajHXkuQ18oJDv5
+_dGREVzvSZQgZ7KwHEB_AQ1ni9UpHbOsMPJrK_wNhKZCexPbuuI0O6cGXjonbuPD0uNq3QKLV32ABec_fHvI8TmGF5vZSAKNzeTok1v2JDvlFxE1RFXZV04u
+B-gVog6lvjap95lrUcWIKXdjItjOROqM9f-_x3bmjBtGJmC6VFa1GEWlEQKy84iKA_Wa2sJMYtjKlNOTa-7m8DIvCu7QBtwj6btzzsZ0iMunrwn7Z9gyVxR6
+0H-oJ7hUs3VhKbdWraUELl_aAgnceHr1bqaINefSgHVJD__P6uRDPSGAMlx7JalIXThy0xHi_IlJKHtew2UAKaX5DQ9WRoJZHQiPjRe3tA5vZmJDZzmJxMOm
+BADh8vlPj5MMSY2rCJsydmm2wmdemmBFoJoA5F57_iK-nfudI2x0zdheaTJ2Jxpa2ynXk4tkc1Q0PHbPPF3aU980AK_xZSQx6mCjf7PWkKhEAhu_gHW2PeiE
+BIB0w1FgNOphCEL36du34SdEhy1dRDsJpHLaYXb9m6gDH_kIwXqftbgJbgLsVUukW0i6_X8dWtUzsq6s195Df4P0G80vDPmEzBFJwzPrcIAz34Mv3nfhnNSL
+PhRWysrRUba31Aapj7etdeOwaDKl0pzxIALhdwjwGn47MVT0J6yd83tb71Ipj1mx4dn8Qiw_NAVS7ZPLLLLn6FBk0PQRThJyx3yBZtvyyS8r0fWwZ89URWvT
+R6ICBXoB6bZdD4fS1qjzuthfAIXj3t6kF7ZC6TtmujfKlS937GjqI1fkdWZGkRUsYk90oZXSOqH5TY7OxHObB-KyVvKvy-axMNyJdQ_BVBSc_f5mS2GP6uxT
+47t8Y68v27Fzi84_m_EOOZbBe7H6RD_TBcWTJHD85xYuOhgE8NJZPu_ZIFtM39UkYZqWHzhExiV6JFwSANGiaUpTkwl0eRz4444F05dvk0J235xPnM0FiDHW
+QWpF4q-kOzesHpmzNAZi4vltqHBYDMG7YlBC5aj3ER92UTpZr_o7EzLJquRsf1CIG87Y8pU49KoTsu26vhJ6LJtun1cs-QD5vKUAnRZVkFshKDRTkqrkwOYd
+vhu48cYn7rH_HzR7KHG1b3cI6z57zoAS5W-PNP_X6ztQjAQy4SnmD7SPaKS2QemVZ36iQOoXcUeRCwUOwXRjvtxoiBFJT27q7ZUVm92L_qT3i2FL2UuS5Fuu
+omumZpZ_-nVyhmrZIHTWoT10-6zj2jxnGeCS4U1dzmQ1E5CzqEq6haW3sRKBZJFNyfTc01I190EDbwPLXGHRSnle3TP1jg5S_gjcwoCu9z0k7uYQ2-5zPZO1
+J95kEz-2sGQZqO1d-L4ZQISVk4byUF1AfFDUqZNXTBL7ngH5kYnwDNdk6UsziD80IpkM82h4mJoq_mfeOAUoNWdgweUdB32z3jcNVvfP9NdZnTV2dUGgeDHF
+qmNiJkfdPaMRG1w6GQk4UHc0zcjAaZ2sCEbBJFiaqIIRLce8fQ80wy99pkGDEaYlYZYKFFf8xxBUkrSl6hbK1e5HLcw9yfR1GUJv5GJe_k3QowavMev_qj8Y
+5cSQwIuNHBffh2KI3jG7j74UxjdVjscmS08DOGjaUjgcy7EoeTJ9krZb0PoRrB0p60MpRAjzmTxbYefkdExxHZy1AhJofVSwyS1n-r49_oga4-SxK7WUp43q
+iu__B_i_ONErk71Gt6MOCLWzIZviI_YLZwca02TXdO-ksLLiJZupCeCLRfcfdjMS7RHDNS1xzZVm3hYI8hG-sRUg1hk8rvNLLhxMzL3gSFv6N-OaJ7UOIyHv
+khCd-AAe4yUaQS82kDx2Ye2MI2MtqiWMmHV5X_0ZEzX5RGPCscNE8NMVpfVH96caMUlaYpHVTK64ps9eZyON3tmTFOX_WtYgzv4zm-kOegwCr15FkHTwio7I
+eSDRLe1czvRd2sdjGSsbM9FrYGWB6WVTgUBHp6oZcQcnnn7UMKQ-XUau1xn1n1xIfBV4rRlkM5tTzScOgOTNVTRfrPkDcvuyYBAVZAW876GrpE2DeQSwvFn2
+8N2M2xYa2VotA3VMmWiXzWFTEUSq8xE9BVud_30kfXTtYtdWZjX1AfCS-JKPgiNrNDY4roHgRY86YT2pfwL0wOPttOullX51YUBslqykxYJG3ISIEG2OufXC
+pZXv-xnrNvkI3iGiskKo5TGC62Pq-7GD0FXLDODqMSdNAY9GF1YYrjkjovg7XEh9-Oa4Cz-F0Bea-XJOcOuxJLeNoegU2NGONp82T9fGUDL5x8jC91XwNrA9
+Sx1_wTIh3dyY9iV8JUpcXF_OMQI8-etxJLovI5Ow_l8hhk3cGZAqsvJr56ti6wVB7Rk_Qk4Zgd3IcJINdGP-GP7JDKY6hWhHqMa2VOreRM97ZDt_EdlxHJa4
+hGSpvjKU5Q_xERt4Omq61dVrBHB0sMX1p54CWk9Zrv6lElGqJwdR1A7WqGVqZKacKYqhypznIIQc-hlzITKMSChZ2r-pd8hOkcot7FX-cszlWoGalvQSlieS
+AIdwpLlMFY0RLa1A1ewMxgHz00m_a8nkMk86Q2C340pW6oec_m6DAxrlEJjh4NM3FpPOkq5Ij4QKWC0ICPT4ty-u0hxKdAgf2WN0Jq93snhB3RmSol85Dtjd
+_S_-HTQPrzVeH2l0opYGLn9uXbILnarBRomqIF2lx8_korFt0LgzDnZq3pez6pGrxYBtkeFvHiCVurHxBiE4Nvs03xcBuVHXIhzv4PJPVIEEq6EmBUISqHAp
+MZI0nsOb7W4k0oRCtmkYkOTDaIWDFL3-qtwG2v2Km21G-2DIRXHeeRsqE9OeKkfRkxQS6C71n9qVBy2P_qA97HgDzNb3FK-LVhjIOiB02PV02syDsrMEdjHg
+A9fzGL0DbCn-7oo2zHcnEqB0b2Vz9flWfbxBHwcaoosuocaIt6z3y6O3uXx_gG7l3VbdZp5KdUovqajHT3gqFY7shQIVqmEAeHsXwSMv3rgXpmvWw5NndY1k
+jR6Wvbzl7tIEgNm-AE5-htcOWmvgzZrZdZTnLKOU7VFEzH6MsRQRrnhKeHqElp5d2GqHFA4FO7Ihw9vJyaIzzJVDEAiEODcqEs4rPuG-Tl_y-Kv9qkg9fIDD
+Sg4_BcjCv-pQBk0xqP1VjRXOVwY_QWp9p5xppHbomdTm7gH591WJjbo4abshzzce4-ivye8SbNTkMja-_MwWP_eJ49hEtRPCuwizR0rivFLY2XHvOjcR7p-T
+zwhXsUN1_yqxUHYfmEop0bNzsKjjf83Q4PdeHQQkR2AKNyWymLayUSEqijeGrOaE2w7EKESfGZ6pxaBt7rXaJV31jcOTqTSMcyBWDkvtAnu4kKD71Ql4LLTl
+My5dUwb3pO3PaaBSnU9WcRcJLOMKDGTj16ayaDqNskX2gHHq9UmC3MbsSP1uc7RDwRg4OCBJ7Dxi6kINdU-l0jMqF7OZCN1NuVsa2XlqFMrigrq-H4k1mrV9
+vzsePcMxmdd0HJDZzIFtA3Jy3gbP0y7BayycSF0M7GldXR5N0WFeg0joc3yJQQT2CrH2cQjO1zW0ZKIDHpHixKH4JsU34fCJRDVBkUg-N9E1DUK1n3jsHRCU
+hoT4-NyfvmPCS_2HDxouGi59nlBO3IrtTYrulR1eC7udQUUsiT3GWcDGzYZAzk4V3NRE61lUOH5C92C4FL7LjhEFVROARPRjTvLwezR1-joTnCU9n7zX6o7I
+kIofTHepLCdIqetY7xltZT5HX7obAyPOTW4kr6ckaF8vFMCzCaVp3AHalWSEEseesr8s12gaLnJKN0pIYz4wC4dwIXdTPP3FpZneZSNVzN3ABJhLpDyHjLc8
+2PLyezvvGJjs_Aha0W2mC8--kQnk5LewP0Q6EzC_9seYZVF6yJcp4qpV7ur30S6EQR0WR0gbIsBwx-JzmDDTSW0fZAKQ0zlvRhQNE1zdG5ZGThp8L6faTu9w
+eQLwqMYOR6LDk5ZNpqiVuyfexl4A9FhdLtQkhWmuLVo6MQN3n7CYt76ediXPZd2FcvjxqJQVZlJ75UeQ2YxiR-XGhv-ZJXgrGXbdP-ogZ7TunK07sL5AIrCv
+1TiPC4mYsvc2ZL4PNWUkjmmCnhhATsQvIQCpsAmMmzBTwwOqu03uSiSb-2fYToaqESCE7TS1MiQfmKEXhBy1BaZ5V-wSzJb75FeXdh-FWbAocmk3uxYfEs5d
+8aVV_ONuDJHEiUWje3m5zJA9pqBvO50A2YSHo9YMf_BCPuWnFj4JPkcfBoMTiQGDPEcwSm_dlJE_uQj5vOFdXbpgTIRcujoLme-qOK0-uz-NWm2yocZKMNtz
+bV6KaeXv107AD6R-bIjF9ytzi6xlK3qFuTtt9WKitaEuLoyFxDT_DGKYkLuYpOl1vQhhs_fKwuomKN_uiyOug-AV5uIHQdNNrcSmdlpOZWb4lO2LzPxkCO4J
+S_PMKxGYRt6cgdlbsuk-zsv4yRTtfjJQoY8OKVxIK6efqabUP6ePsau8AEV0ZXFPnYuYOJ_XJ561uQqyx0M-aNre4sMFt6flGYbD1DKU-zjGLGLv_vaYptYy
+xG1WVfMhrL0ZZqijQrJr1JrpELtcB5CcJn1fQfN2O5nID71D6aHx42mW_Zxe4lPiNxhUxfVrrHRd3JNeOZ0tq9Xp2j-BduGG7qHHxryNKx60bCU8yTgApBHT
+UeysAg0DwI7gfhmc5hoM03kdK-fGVtvv3oYz1qL2N2PYkC9vcpyGELsXoIKtwJAbxr5uf5HztZPJ8z7TyaM3R-tEgKecf0SMxb9qj6dpvDERZpchdOfkjFcc
+k_pQyc1Bm5QJgzP_Ovs83xGsGVsDiqToYK9jtPgMJ-S6wG4awX80CTi9eMQY_jkbisXMb4ZrZBL3qfGswEdMdfc0CqfpOc4UogkoIuMKFjZjjnlvr_50_hN9
+YwuxeOIs5xHbOk0aG8OVdSVTHDdXLXRcWHy1ryespiJz56DD8NdSzXC8D_AiD5FJWQsb-MfrkvWBLiQ08gig5wXX9Dm45jV_Dvkfu7PJtCbf03EPnu_MJ_i1
+UOlCs2VOTjVNhBb5r-i6wfI3N9_OegOMol49PTTYGg03Vd2kYtImtbFnlN2mj_V9XtWEUncdiQJK1NPt4WiIfoP1Yt5VfyRpLUqaADqQCvijT0km0C0qRdE6
+Lbuq9njh_fodcZQvcrumuJf8Acd42S9mO3D4t8sFOs1_mwuuTXVlst5GKBkOw2wUMZujCS_MQ7ly7s3vgnZsf72O29UJItbkQA7yomk5UrTFo46njhf5RqfT
+aO29KUhy8zeVA7u1HJJAyGR4kBS1BkvzzS4zaiGz-mWqTJVKjA3e1UNWZ4JcccxRThpQgvUQaoL9JGEa-Fyiho4HFkwe6z_NUAF8QoIhP7AagdtJYuphIxae
+H-ycn0Mch_dM1K3vJOjWjliKwEc5-dHcIB1ew2IWCMOF7q4emyMPhBf5-XOWb5gO3MJmONr-NPj4Xs-roLuc0Nq9tNy-xhL6DgfTCsHgoEd_CkBEPKEtGNFH
+l8Wm48_oIKj0VxfoOFO0UaBAw1Gqn9lDj27e4gSPbgYj2zd9xtZAESwmJkemSSsUyY-sZspDgMLQQ5fBk0DOTR7EiwoSbibrvgGF-8aVIhze44VA6W3cMJeY
+EfYzHi6odtyuUOSf4bpvHl9rd2x1MMwB_OBR6dnYBVkgYrXi2W1HDnhh8hlLf4UJsDiWqezmddcTgl4hXt4dE7v6kY-gm_qiMPL_QWfEthjWAzzU4Xhz7FTY
+rgwbAYjLN97WvtGsVdPTevUfHS1yhq-aiRv3yA3lnPpxV4YJKFfWFRu9xqHBk0_wVtLphEohlizWNTAWL7MueXcHfJ_HNfCKMoEdyaYL7j0JuAPCePUzxBjd
+e7JDY4eF1U3RP9CVUxZ89UJQSjlUN6fbOGun341s-q6nNlNPMC7rViAEvZwhs1sQzvNlD4wOX7Zsv6147UYKeGV19xp7KeoStHLUGmXlN9BWCLBqtIYJ6vh_
+MuRjByTUDM66yhKShrAuOXxF1lSCDHzvXLCjg28Bvic6D5ku19quCv8yrZALQM26M2LXzYEA4Ds40mEif1W3d8VRlP1LmvO7lWhG2hgfhbIPaOs_K9k9afQY
+GEPyQjPK684kV4DCZixaG0mDPK3-EOYRtbq2i2Qb_22cITPgVwcd_AURQNnH2oenBn8Eb6DFGPAPfzXjq0BJ5zwFRO1dhgu3SSfiJb8ZFEri7_irzHmTEbGJ
+_jSYBl9jeyxClHNPiwRMU73BNu3YUJvdglX3ulOFo-cAwonJc3ufWRtpXZdp9dvKa7U-Sn5ouF6WqUjkJhrN90_pPiHS8bi_30fTzT8niCljH4njJ6gj_Hhb
+LQiEfK_X-vb0Eg19lYNp38JiJxtuxg_F7zzhwKuKpdkDMKHqArMfoY9BO28ktBaOlQBiwVII-vxD5Q5AponNrjrZQNOqAExVWZQXZ4eueB7jWSWIManbUpDn
+E6bEvb_LOUPKlnjRnvyX6UalMDmnrVr0oQxxdpNiE7jaKgTtsESkn9GeTePy2ozn5W5bY6UGAFyhjIB7fJg_MPqOFboWgh4sv68bBoiT41jruw0SPXUUlNNH
+FFxjLZmbkypjy2yFRWj-J5Qa_uhznCb8cBsBtiQ55MpjQJgkmzbJLxvZ9iG6Akkj9T_o44_mufXVsWnlhmuzMq9y0l4bF70lYI4Bf89z6TmPvzUjY7Gk-CLm
+_GACFETg6A-9zGPXNxQ-OmPlOpSiEx1VgU-Qfdqdv68tYnfGiR21aXMTfBKZOMkjvkiDcvzfGi54M68rByobEI7_PqPTCNj74-pDzoC56Pg2BjH7bXlMBKae
+lgydbXnMXZQZpnKfA0yIOR8sPZECjho2Dpg1Go8Ftrqx5fnDb4R6IPyUG8McBKjrDYq3XhJgn2Ph8C1OIeU0dMfnA6y5_MwIGmuTWIv_d0FTl4TS1dPTPoYP
+iBQrZEGR2SULzFa2tgAQnDlasa511euiv4Y8CK6a-UMhteqO90KSF8_pbbiOT2n8uS8nE38hifS7_nzs-FEuoXhvOhorU6gtMBoV6nJywjkkSpem78HRjCvf
+TonWVipLsj0UPzQBrRw19AxrreUH2jdTay2kufVUrpinqeG1PGkHnM4Nt86nILyKbrR8T-141PnNqWrawVLRJO1dh68EJOm3v79l4KQxwacz7wymIDWAhJnt
+RiwsnUPgrr-MMwhitFRYMp5RtR_ylSdK41fr6r9T1Ppv56nvRWS3dJQgFOHU9i-7U1ghpIZoYJKXlZ3lujQaOcEWST3AE-CG-da7tpsomqQxopuTvVNFOsXh
+0nlQP3DFbVGYL3stf09hg0qlyEGdHff8nL9jIMDi8mdu1ImaMN06k6iqsDRxxFiyEQwLXEdEA8umA35t1x9WSzqR3s1nkK-jxLrSEdpoyCmjZxXeMmnv7SEA
+A90U-LVB7QD2-IaoGC4rKBBioO5C7JnkpF0UXCTnii0vNxKE6SzX8V_oHM9jIOyNuTPxlsJJCgqRpo7_s_xPXGYJ3m7lA4b8sSSnOjkWSHycTr72eg2SxNmn
+8akE2tS_DZpz3bzyERiXxv4TBNSTZDjajzwb4wnFz3ThXw3e3R1M3DHFLZ28c9T6gVEymsIf_asTKN3PGNjxk4YmAeu-xNtlu3VC9vzp6kQuyiuMu3UHr8on
+b8Fj0zXI8UiLEnqe-0MhVQ9eO6wx0FsjIe8d-RPFsdKOtdAhcKTvWDgb85PTNhaodGIlj9pP64opnAFMpEXiw8JQ7rFxNGIS1BJbrjLWU0nPn9YAZVIOsQHw
+656tE6Xm962LgL4gQo8h3U0x9xyoxcuW_snFqYS27uEB65ibbebtezNS-fsfm33SpncBqLlWasiKWBisE5DqZKFk1mRpyJymP4F9X8LNyNx3dP_nVglr7EwC
+GvtEfTeqH3gM30u-9VLyleJBXSqhXBol-nhqaH6d9qmaTe3niLeTpXCmA2cdySUJNwX8wqzQvIFZQWj5B1uveBjtOgQEwPtacFyBkcPwhqnd1Jh6g88ABAsG
+Mx3YGwR7WJZBwxTc9XcKL66TbG2--YAFFR31wR1Jdwy4FmI6g1CsI4XsRv3kOxLr9fvYmV0fjMZvGhGQe2mtwNqbJnTbCjc-E4Z2OFs4rsz94ngSOKQHR89K
+arl2ecQkMHTlijkRvz6D2QY8VVgWlleibfRa5IKgDtdC7cJnqixgMG_ffW3d2t4OML0OR548fq7RFG3zBQ4CpsKa2HMpyZ4I4bFHjnWNf3VSxTomhEjcYKrR
+bIv62uW7eild1lzcKp4FQJLSfsUDj55i0FiA2uM_AbqTO7TFf2QcHRNby2neVVwi6aWArcSTrX82Hupg85p8mvxorTyG8rwvhI9yUkCh6yCUnIr6B6GRiIm0
+OpDSxtdw00TtBHasQKNpDygtciJ5RABPOKGLIpSDqh3fXNbjM0Oz0W8nWUSmxXOGMO5xbesgskmWl9ZktYocWPRKA-Yji6ksyDf9EnsvCPGzgdyJaJhBX-Va
+aOVJMErWJkt0T3-8EJn_rrVE0VE6OdgMzm-Y3QEW71SlZxBnpZVTTPkIJsW0-Vo_nuu8q7cBwZn0VvteoytYp1CN_yhYqaEnOLFJUWtvdCUGlideTkSCStEk
+7Ov9QoqnDq26vWFwE9kfse8UpYz8BUbUNF1iTX_tfIsgIvRveNHSb2xB8kmcdYkRVRtkqiSpF5x0-8syd4xW24v1KYzAdxKY98bBLgEMJDc5gm0IDioxIkfv
+Y0btA4eg2uEDVIWHJ4fE66vqlArW2g-f9eFxIFdGnNTDoYrW2GVD6gw0_QtOj3d36kjl7tzTHJp0rgKE6uHBX-wa3VOLxqXsqKfkpX99I0Y8jxe4GBj5cRRj
+EKYjzZSKC1y-T2Bg-dsSuQxusMvItFc9791STtCusTIcAueu6pSVnz5YO7cNUBV5GQt2md-8vyZcsvpemjHGRblyvc2_ufF9DO6Ij6hE1Zun9OmqIkcLYXCJ
+W3IQrGDjn1NzVxtj0ZvaQ0EofJQ_5wfUMK83_Vkqc3JIcEc-o6pIWharawAHO7Yq58a336njENJbpHZPx8TC4W5ScosJeoBDbj_HGqBkeg1d_evjnnuXZKA5
+aUnqKR4KPKSks2lx5khBgEftzOl2Tc98mkRuIAdqBTN8dGR8V-QjcZPaFwSzOzJbK27hdQZPZafPyL3D9uDq_GEq4xZ11f2EafHEMg3QkIsBCWw96DG5QyNV
+id5c_YYtKzvWcx_Ma226vLSG37kHhNXv49qYcdOOhJ7v5nvs2zTPi7Knl28dKTTY8lpUQugirsqFa-RO9Oy3Jd8voUu-fUhpnCakN3KqsbBNLk5OQzGjeVi-
+o4K_L6HS3nNtSx_Aa6W8Sul4r-2riZl9Y6bqgEkpNGg8UasahDLgNuRg3BtkgHTwIrQIQItyb1-a1vkjVzlprkLsHEemSoRexTre1538HDRIJOwktGZ_5-p6
+eWrUbu6HIebKxIQsJYAx9jDsx9OMC3ZhIqU17ZQygCKyPWWUdscNDQxggOXzMhtTG9jo0hkfo-vhvnQi0czM_O8CItV6D6yIorHGI43oUKNJXobQ_Wth0S_9
+WYAdUBezb6YcArc9Tqul6rHMZL1A9SB4E8lCNrOhg7wxThSjMCfmRW9_iwLhm_Utf7kTRG0NvDKsLTOhyghmr1kJ1aBTYXbhYDxiG-VHJW9fIx4Uq3QhjBDB
+wdYh6yboF7yBcMXh_QI9u8gRPW8Wr_g4xfx5hIek0AyvXBI8v1lk8hFdUnbRu7lsjm44ZBGow19gYEuvDu3gLg50e1Qnd8pKdnsSHbKHjXMoDrz_eo5cg59z
+LkgqA2dqSdlxDEMjKkyNJgjp05xjc0BeBRcw8Lt9BhQDSBlLF7q1J0hmO1Rc-2CO2aNOnSPOLjf9DlsYUPsMbbupUR-BIq1QR3ciRdjxmL7HGYbg8q8vG6dW
+YNjtLigBxpafGPADrjA9C5R-UOKNiwOiqI7t5BDqX381Iwg3efE65GJ685lJH8iEwsij8ZS__dmwjVJ_hd_L_Ac3OmL2LebUk4x0Pgtc_HPre8re-2VqCzzJ
+mxVfxGsqYi5-XtkqSUWpKO-5YoqXxJO1W8hKlHmz5hYW2uV3FWlxzPApwn0tDuUdRJax7FrnRhiwluqteY12QOwQEt2Ne_9FAeukjjavmQQiNeuozWcONv2S
+2wpKj2wxgURAKRRWBp03biuwqej7z0gNJ2R2t1zAhZVys_vihanjLaQeay1a_6MD-f3mFTJgIxaxmReshnUVqRoXptruVlYWWuQOwyut4FR_4WeJn8rYuVuF
+Q2QrX2lDn-FM-enxjyZa3cjKXlXASCfMy4q9a8Ky4Qy7QU-s4wvENCVnNFgpPMwoIu30PkTNzCsJe7WC51SAzHGwJgkGCBOeYI8dRK52yARZi2YWJK1ETF_f
+503oRiVA6Gt4LLyNGXPId8uCjGOsT4oxxL147ycJ6L4eixwl-7YxvWtvx9xkH1LwX6WF6MGLvw331y7HHGu4vMIi8-PoVDlxu8Mv1IHp5jd3-mCyRa7zjprw
+e3xt2-aouOHAopldfRoX9voF_aIK9GXo4RSNHgCszDLbKU7gLLKq7Np5BRgxQQMY3iW0F2rhu7VgZKK_NdWLAPpIv6LukA7-BdJrmrQilEJbZirdyu1QPNqo
+FjnBMiebUin1gJHmOz2LccGlNgildh0I1EnF5-p6Iv1WmVuUGl8C7a48qX_aJqa_IXUx58pGhTqpHVCjCWr3TncORUYfULTTaPWToeJMxqticnq6YbSfqTi5
+lGpeOZMSHc9RHzzQe6btto7SZK67vTMhUccvLXAbjfb2Ai_KFdxqz3oHoP0hNdCiCxWz-y8kbzD1DCV43rOzVWecawcyQeOLZyDO6AHiVScsOb2VgUn8H5eY
+j6vZwmndjeUcYPYiQMNdM8h40G8kU_THiObHZDTHdOmQyvK27AON8J68o6xmgVGSN2bnDYK2SXDn2BbRlMj9ySuxBB1kfBHS0vTZo1FqtdbYtVllXeeb1rp3
+I4Y_WDeFQujGwfRXAXHRD28-oto4zPUtHdgWxrPZmX53pPIZw5bO2v3YL79pY6LT7FL_zdBm-bcN_ExuBUyueZXI2UJsiib5UjdMP2XJYEhyhYHHCYMOdRQk
+PSbDclboOpa-sm0wlrrDaWE60lobIWvl_PRB5heHNf9x9kGttBadUHxxGw9y4OZje-NKkcvhESw1BLLAXhJ81rOpp1dVSssp3PbkVkLNl6NWcSwTEFm7xUQ4
+JLKux0uAydL-qbWepqndVKvi5j_F7MRUj07NKrqyr4fJgYXR7KdiBq8BAjHurYx55tzoMIO2A891oq2qI304HNgGDmfN3JHOeW7KboxxlOD63RwCy99abPd-
+ytEPvVtLEd1kxr8horg9JwXQXkM8ywabB3-_vjHJMCbxBQdA65OeeLl9INkEF12rTLf0zys3zU8CMFr6i8NzedbYEoyLR7l-WJx7EU1xPCAuiRRcz1tJkVnk
+hEvvZI24kgyFqWkly1dYl7AyBb8DHsxespR_EuUWLqMA_rP6V7HGY3Zks84j9DpGvvVFr4hBnfwvte75Ux7TgnmAPf-48ccSC0MR3RGi8-c5pP_0jrtWOhjw
+KZF0iDlmt0YE5-yOsTacIFI3Jz7ess2cGtbLBYLhT3qhoev_1PVQLEum_HBf6Nhkcrnmiv9K7FtTPifqAI4aXuoXblKm8Hk5BBYHtn4kWtFQZj0LxYA5gn9i
+us8DE4NhvYF5d2Ui4c7vkOOUYiU5lCjTdSkHIS4ddEzEdnGfzLaRzNW27akxd3hENVCrqARxdr98VWwjrjfdEHNnpiKGbgPbNgsvJa5R9yMuYpBRXLKn134l
+6oMrbvxl5XY6bxGmlyTiU08S-e2HuzKsp90UpkqYoz1H5VrUUgkEWchK1mAwRpFBA4yH7uggDYeOAYjGBtmOYbcVNSgFvJGgCNv5HyA7AB0NdXYeF9JxfTXN
+QA1ldAygGE_S_Y6PvLw0-8mYNhtpNvOVSQx-bRc0Cz1Z2iq6D2jf3WVEB5Lxhnop5FtXIK2P-7l6N6xJ9A8THXWFLKg31tZbMW1l6DMZA3cu7_gaP0Uzh9RL
+Mp9KqgaNNQcOcPgmwpMjX5apE3tHYEfjNCgWe-SGKpAc2RgZO9mT-vbDBSunfqD_zp8pCcCFHuIIdNfhOhv46sEJ1r-lYRcPHrTnlEGPCehySxYlcjos8Pvs
+xeBqX8aZJ5dhCB2wE5HSKo99ejd109mHLDcDQwMKMcPTcrI4JjA925vgnSb38sWIKFtVMYYfVHjMEjD3qjJKjcDNwsLip34Mc7TYSU0eJBEDTWo3vuErkxKI
+xFib8sXf9qJQZ4bYuNojYwEYpA4J5c_J1G8wW6tvuGqSsUC6ATMhCnvKXjaUSPyexyYdU1M0TUPxzSt18gdo7GP1epk1NtvdgdNGVydsHiPq5yxT5hUJAHZ8
+mgzpFQvKwF3i4NNbWv9V-tO7cukSSO85CmvG2COuB4l30IWV1ZaFcNBF0HUkJ1DJStcEzruBsYxjdeSbbfgvYBjn6Np4WjwzF5yG68O2lh45s8jpTR8zH0v3
+aP2LVKMWiwBjO6n1hPNTzrwXYzTnhqHp9lfKxpk7bZ4xjoH1lvcz6E9InPQpwujbfR6JCjeKnrRubk6S1kzuG184cdiQ-GPpOBl1rjD8TA0k_eOihNkEVU-e
+TLyDyA4vDv7q-sCzjPxXgd300x_c-eyCK7DV_LxTihFX1ZWa9VGZ8VwYDsdNGO63yN8L3VZQjbKfPHNW24tpY8zOlt6PaVfdSr9fW9Z3OTop_xq5vX0AdVpa
+exGPeD36Qt5cPmrtLcbXG9-Z7d7YmzfBkfvhFRBSVBBqr08RimFSDcZFQ8nheuVT6p1bR2MPIebNJDfkNDVHWV4B_DnY8yXZFWiV8dJx12urKJkt-VtF8bc4
+WC5qqVssv41nhoIKs7GUdzgIs70AibjkNLx3XZVEvITfUvV1eW0opbAascYCjAa1MdIivFi7_m_4oX4b3i5IYeAo44Q6CoxFMlmIpCYTQP3Z0m1q1Bv4K-SP
+5TOY-WHzMXjH3JF0NiW3JFkfE64BfMRp5I3XcT8ZTA0x2esTgsR37_acVs97ufOZxJFrhRRiYKrRb3wQl9YFebBDdOC8DpECNVvYZYNa7QXsgie89sPtpqJt
+OR_Brnz0sMY-0d2B5wG560ltsgInraboC0qP8KNqXrQAYxKPn9wK1HnQD6b_n3768z0-VkL07SY_mh5uqbeCq3mtcv1LEKbqF3Q-K5JBQX-SODoqY7H_6hLL
+4sUI4XMsbbmrKYtY_0bP7Dap0YpZJjACol7iEZi7csVHz4pMW5IJNhti1eCrUueaNUtF9VgJVETN0ejmKBrnL6Kzn2WkzDNc7Z-tNjM8YfxbzvVsfh9c4k52
+YDMtb8AxSoFIJXRx-Vhl0mVa9_wr6H_G7aLHAIiaxhP-1yeJ2v_tXcQMHpLfoo2IR-HRl1HBVBl0LnzpqaVSKBB8CjkGxYKfUejYpYg2XA9Wy6SX-SAMZeN2
+rGjcX9FE0oxHo1B5N2LyVbhKQ1IQ4io-pmlRdizm2h1WOvwfdRf4SPBiBiPvug3KPo3FmJhaIKKIeUp6gjKdlybVBY44DWftoxS1aSHOwjJ16IX0OFcbRPR4
+nuZUzyqsRwFtE_GOmyg3wtlE7kLTvME93QdNxHaPj6a4FFPa6qLE05QkR0NzmzOnD1DLn4CYFb2VE5pBnCdqL7KXT3VN9nbWcbigIJXU27374NFql7mFHLXH
+xY13-JvYSGG8Jqf_ZWTtzDISUYZyO8TB49n7m5HSR4ZRf5V-MAhyDkXGZMcyxuJZzu_gvLhDZ9bjK3kpOXgM2xTaj1cWSZapPSZ8jMe1CpvjLxU9QEywkvYf
+eEK8G19EVttMzgUu5EWj53z4OxsVTYEklGst-n9ekRoqLn9WX0ur_4mpp-2fZWIww31VdsuXXLPFGfsyMps2Ec5XHZn8MtKOTJhq9lBaM7maXwmAICcGVjWS
+8ymuB-aHeeR2uckkjXqRil9gGwA3f0F0xqGR8Zvw_XAb76q9QdCmPXroBhhg5aMWr_oElhtJ1dJLV0ieqAupKs1lBQnvpZJROFgbO7Q5Tnvs5ZJYZdpF8LVZ
+i8ak8I_ef-fSyYUHeMmLyNumglduX3qQQ41n711rTDwE8nYhZnhgz8hD1bY1e7mFSnRHL5inY6wbSvYTPkK2ZOCxlxRdXaxS0U8KrRCsVk1yuiCO0eU8loHA
+ja_oQ1kgPmmyHBye10J9W0y3wfxS-_YzpdH2uvPgrgz83-IewdC7IC17gLgIjwVWSFxCqXVykuKhQ753w4nFyJ_cwuzLy7pmPPOcuHmWeG8GRZBCOZnoi6t7
+VH6zmBp-dbcuhOLQJco6rpabSkkDzJvGUZHM8FHZNOWZvKuWYxvhzo1oc-ciUiYTHI4wh7gda8s1WYO4FRrbTB-V2C0-6i9T1aHOfLw8zrCmAYlk2ep8R_za
+bFckZG5J-ps-i1x_9jb0HMa-RmbfnZXUKaXpx-fkm5fFRHMthJqhU60kenvFJR_fXgZvzCLoJVwWtWwTbzp2WBonvV0KFALoFCBNmumDfs-UjdL3TSvCyfFx
+4_HyY6838tI8s3RwvW2WM9YLYFKA_D-pUK_yFly1K5GtOQ5Tws9IPnqQv6z7HOBziHTUJofYQhUhD1GSd91Roz2wjRMCJQcDMxVSRxdikonCcQK-91QlWDvC
+Q-VuDM9UDd65CWbcbCZkGeEnwXW4DwvS38Tfe8OJbj81uBAG5R3_pHSY_0V-7LNDAZ7fyjq3GL5Es9plHizOtMheS8_zFwOSrE96s9Q9iJTbP04dB4QBZVWS
+BphyWfAqWeWAt6UQXaDFboDU82kyTvbtDpRQEHThTGK2WuKYLrMfB75Qnc67Q3NIOyiJEA84rAIhDQmkRCpKviGlK-6kqUAPrm9rrO75R-ZECY1vo0bBLBY3
+28OWexqQymUSEm6WedbYRhvef-iB1bSGonWpIl629vtCN_83qjntNGYD5MyXmxz1P0JA8LkbxN4g05uPOeSboXY0KB_dBbwHaiOapUY1avgoeeB1x-LozPJQ
+s-yjwel3FGSIqngN11441UtFWRl9HwFsBWyD_ORB_B1H-gFYM92X7mSJlrbSmtstvD6YAA3VBVEmQUDcmyJr2_cXhs4yko20uV0QrA1dGPzFPWC_yAyR3VkO
+_OEX3t6oarutlQg0bpcGIdt6aJZGy9B7Z4ZEUFLyyddhVg6EZQT0u0uQ_tKPnsOR727cMLcxRg7miG3hEDAS-aKXc1DR9GsM0YjJ7f7CSWf4qK0vVI5vTwUw
+mx5nhq_PYRwu1NrvmiGCK_OVpTfjvUU2WoVOOio82EwmTLZV4IK-2qenlZ5hNYH7tmsSsDUTfW30URsk2BI6pBdIxiZ7sRHC9SFnESKc23c0FM1wsWpw8iQI
+OUYdUMH_KNbWBWg_gibVuFZ0Du1d4L_re5H0nv2FAOCkUi5YisYoJajk3aXfTjnwOti699deQmWTcV4kGhxCYTJ1pjFredBrVpkeGFF2l5tfGjEK4qVHV0ej
+r_JEqUWeMyCShaTyc4g1Hl_Wu8AGwT_7JwlkOjoB1rduqeqBj6Ww8uud8XMMoKXXZOMbOjfBwTesnmJtky99UgpPKny0Dt2ht38Ru1K9kT71XQG4Fz9d4Zpx
+PDBuedtSwHBlAnvRSAqdjbOhTIsjE0i1kmRCYeZfW-kGlgw9hyP3eZHORmtfKSkDr7pv_oRwDwe1cFeZxAWE7PnsCAmMR7WbHeeYAYCBU1RFKuAie7b9_Gj4
+_rD6cnj7SqHdatfVbb0CANuzJOelCijfP4h2clYzSGz8qXLcC3PoMX7YzF3Q-h_a7HYevo3gtIUIY3c1ic3ywYT9gSKOsQFg7JwnL6czbZE8vdDBtanJOac5
+QOwdqF-G90IUBpbpIDxt7Mc4EOJbqKQaPcSZcAt14YerAZRqcwMc3-rJGYDOIbG92USU3YY2TMdxTfpWB9RqeV1NHlwzGXgsSp8G0ArSu16upUNfAkI2SfJA
+aFI9tMoyfzHlSwptCf_AWhAarBLKaPthcgXRMcl-_2bqMv7eSZR-OYYuLQ6DxgMBjGMN4IMkgXl5-Yt6ASYtzsuIFMluQNTkkgoQ5mvItB9UWd89IosAUqir
+aNlMzdSv777kjuDDCZv75QL55ou2CqHs8ud9SBOrcNc2yeU1Po3OtV6OuGupz9A0OINhY8UMH2sfkO1NzZ_3SNakbDztWyw9LQczmkj6zhtQ7a_qwAxpiPEU
+jQXwTigAwtPxFk9g6tRZc38lPfJ5lN4uWixciUYtWyTcTryMqVOC7XVwOnInGWxkRTUI8DvWjRAfQp1ihWtlhg5UoFt-2na-y_Ao4-TIUOyVYJP_wUmH5MVn
+qzW944SorI9oJs9b8RMnYoVBX_tHao6iTNlGUkB9gYuG9yZrRRS5XfOsM6hZ0gGETNpRMGHVmFjnBHyv3iuMnHNoC_eDIcfZI10m4Z-EjyYbtVqlv3yWA8AV
+-rzrSdluWiNC_sBGGarFfr4lwNq-Z4kng-twENjn7sIM1Yajl9Q5XV-3EOO5MwtyKc1cyaJMnCAcZPj8-JmSfrLphrmLL1EYj2nCUkTERSmHR8F-kmW5yqKN
+dudebpKZGoRemY5XA0kT9Jl-_IM9Gv-Ps40ufVaydXUZpQSbhtTl2tVRs8IFAeEKYVNgXKax6szi6yuTq0wwLmqsx1rOAZ98e8N_EXpwiu6NA0Kf_5NMauXV
+jbI9vFQn5ikDgUnlwRzBN4fW5Oc_DC1rlCNSL6E47WGYS0oMfMGNIYaJXHOHy50-yZEkcU2GeRI1bZi_PeKQAq_QQmyyI6r-A3n6hRv5lSEDSwhpqpgQfzrm
+9LWTckYSfWj6MwS6Q9vR5c3Imc9Y9gBuARfmNCZtYeAVZxoiPcnJiVwNtkMUGfgjBMhR9z4NtNlYiV_6nLhS-b6MFUo9wpuWvLcwharBHJXHto62jxFJOD43
+njrKuuN-QyN7MnbTBEKhPFM63QCWesotd2t83KyZRYTVqrqQswI8f342Wpg1IaLWEbYeIKcValte2AbuX8hHIQdoXcj-EiopjGVXZjSQPP9KWwgdRK9zD6WQ
+WyouLcbHbw0p-vlNS2EnmLHwXaOpkHJj6JcU__987Dr__0cG8PsuV7-u8UvkWEsYnqeuZC_H5QdW6DXRANDx6gZmjFB2vN0IYBW48Y7mi_If1aE6LEX-rf-g
+sUjhn6Aofd3DZjIcTvk4xouqIh8nb0VUQsffT_FmDaB2ZRkrEVtrT0s6VrejHw2_VacwBWV4gl2hrwkD3JXetktW5mUQF0JBq6lkkzguNOP7CHoUNsJY4-Ek
+luTuxOo5JYjKN04MDx23UYkRnFSMllQG-sHv2sPDlWYNOkQjp9r8Jcln5qNQdLuF3OCdw_ZnZeclQe4lWE9GWDE5ub8KAyZBTPQqme8Rwpt6lsLi__5H2o4v
+C8k-gPtzgBCo1IomN0jGfTwXIp1i0yEDR6ytbDGINw_4BAcSRZ8NO4Ag5FwIdS0oGsAY1lXP7uTm-FhibAYCDOALB8jBZCyy8HF-Rq-cN2vPZQf0z6S95bwS
+ooO2yJQxQheBWst2GOS4yP9D51WuOwo2TUoHBcIrVIh3Z0EnyVvGSUAVKmYZrBfF9WH12SoIQjb0wszII1IlQ9PYSuk_2GUM0wwTqRerrSaHzozwp1OUmjV1
+rw0NgO1oBQS48s1h40isTQEsj_CtIzElJ1r5NkIHqrTe_KV4m6Ym7TcidG7R_IJjcBrwtMnFI2acW9aajnQ3f7i-Q0rFsv_lX6YuOJ0Rl8f0nLSuHs8EeduI
+Jqtl2qFaZaF2yfm3qhoh_R4CO6QTb4I5jIYhrEQHZSYrjXVNX0FKZdyz7Egu3q99xHFL2l2-EKKuexjPgJXpKH-se7aA8U1ZKcgXRzritM9l7BOYXQ8Vx6_6
+0H-zqWdVzVoKjVLf93sLlprc_-VUsQtQtazV09RZZ4RMGsTIFVOOl-hMBIO_WQxXgLD-N29NGJ7RCcsJOsK1uULPDePk4_a7gfVlZXRQ6ru9udVBtw2TXvIn
+EEaUhovWpoqRDi7lEXjlNeeGjkLL7zO2X7Hyxi6VRSYuByxintAEBry3Vw94gX48H5h0HVfV655OD293Fzpn0EJCDlrOQ3jRM6kjbrJRLElLyATkbndWMYCD
+At2QmLkOqKKtPnVkvlXPqriLy4GbsqqqbHnLjpFlBhLE0Y_bz6GgHlNgN77hZPzyz2BLmqn0Bhr2HhZ0RCM-arGN3SRTwkeI0njGgigK60T-vszW0y3_gtTT
+10wr0dUqvKgYHEFm_elClD686ivRjisL7uzRqeZQcpjbU-axTaLEJrjU6YSCFsYByxIJ6U_pMPZBraALZYwxpm5Z66BW0CtRiVeURuhaMiG8qOqDyDikyq1P
+Ws5_dKvOaPTrFwJJJhdjoHawBWetIDcHk9_IPELQAumUjsU3FbaphK3zAG0bxE-G-rKOCK6_aZ-X_z4b6sMoqKd2QkofmIXH0xnQLiwjCE98HWS-1m0KCgHM
+BjU26E6u0btdoO40OdVqDgdiN-_TKb-JXgqcnZwBrEic1onThyJXk4KaUqgUa_auMzhPdpNeu-h5pde3hqikGncF5BX9225CPgs8atpzBrNzf02Q5-KQqTJO
+JMB8Zm1vLkXp36xPbUMWznuNIQIYmHP65IhTudfs6DVgLD6W22D2G0P0jpy2MtzKVLpSqVtucH4EV7XAAQIGjhSuNtOrM5Jj5vgMmk-O6suBd0j6qCJdsg1O
+Z3WKeAlWQVj2h-mbXBvR1mvjAC7OZx8FnuROLjEZdQxuYm2fBBa6lpktzuBRBp4gC-ueeZw85JNx0o-qD4cLOvANY5cFZdOh5AjpogAZB03tE-ws28H110W_
+Ktqa-vtS3QMQdOI14aLEn40hFY_-iS_36tmZqlUpcfFlupsTRP7-uJ5UXtD18Ydf4O23XzT715Eu5nQi0vjzfWkcxAMOZ6-y6muhxO3BmYYLGbxxKt1-qDHl
+0lulv2t_wl67GElhXJTEozl3BbFcJhytodWxPit8Z9NoSL9TOXU8u7pjC4is_Iooq5ObRrmgGCFcf2TUT1rzo8jpUjvB-fs8WvSVQIIxRWON8O6Oce9Ak1gx
+XEvmENnASDD5b5wIk5uv3ZSUgaUQKDR2Uj1Y1s6KsqMP_uzkJZUDSWiZQru5fynP7BOeZ9F-dCdWAMAB0P1qsbLYEUtlMPu19NCxatID2VS08E8vo5ZxrBzO
+mbToeFghoNHccR3aCtWtvIjA1p6-AO7vcs_BDKaNTxWHaP5aRQ9wbaiQDEF1a0CM0ulBAfme1_6TgiifLocexk7wWgS0-bRtOT0xT8IkvLyHcq4Ag_--Ncz7
+ui85ffn-I6fVNbB8JBhonKZkn_PbwMai-DSEFyPxHDf4vy0iy_0n7OQNzcWKmTdDyHhL-aaIoU6Ui75nvFRJnxDTcm2-IE2IeHPNYhXbgh2Su1Rx5uLbBDDE
+Ow0zGsUiGZBCs1wZcv_NWo-sCGk31DA0WizqqUyT0OsTVbBUWhQOFR4daMvxWX9m7k1R6wfpMR1GEFMw5qA44f1DXb4DT37YjX7q_z2ccJGSmzMt5rjj-bEz
+e77pVk1nxXoqnH4Tf62xGPT1nT2YGVSzOnj6stSVTJKX0Z7hVJ_qY5jo5H3FKhMbP32dkW3vvTWyrw33OG4EWrlNPKVlCdydbGyi8Z5QzypxDqMJNmUdozyw
+KnId4SbXL-LRoctCQeBCsdrvbmDWWXzHUDAvp8UCYKc0fbh419JqWuNJZGJJwpERMN5U88Ow5D49pyjg77jn1XqC0r5HXUmlpheM41IHhpcgGNn6Lv309rzY
+Nbug_qM-2G4OF_ijm535Q9BnPxcZNn41ybBDXG3e08ABuRpyjtI_bhNlhrbDSyKt5GAdR-X88PUav06WxXnB4dHMq9o0-KurwXQsBBZ3Fj58HTh_qC8ew7DD
+ngcrF2_iDnin6UVmih78IMQ4GsSrYbO5gOkMmUOO97gGhfpKVvCSMRhgXlFv-oDdP-7QlU6b3poYbCNCLtdwySlNak3yEBdxey6Az122NZuOZBWeLxdn2ar1
+kgfCDRuCToPQpKfdS84_MlCf71iy1wOGOYc_6iTB2fXZFE1d9XUGpe_f7osZEbkBw1fYifyupWJ4JtowTVVuF1XSar5y5VLvPHGK7syvZPtY9sCSey7nboIj
+smxscW8KZYbro8QGrfBYE9pyQeZNuqxlOXhXPTc9flzyGFnymVQraHSBbXYHaXd_kpFPH6bzztQmWlYhejodFnE-i-zo1T2-v6T8L3HPJL_FZhxnP02ONmRB
+sc6sKlCLBabCr3wk_Wmh7iwlNXa0GNYEcqBp26dVDJ4Nw7zjX3TqcKx_9D5OTDLWG_O67RVif3Xc3TCNtO-MMHnEqXU0J-0hZu9WvsEG9tj_IfVkYw1WTSg7
+Ed4vsgqxAuCrGruZdDgeumjRubkmhMeXpYpfOdlTFtbaWlkd55s_0d9sK-3ZeJsysh07Me_AkyAVG6-Df3Iob09S0nIlnS9tM_YIAINW6eogkO9Vkm9mFLiA
+2hf9_NqpCYk7xUvBBHhYrWpkgZNcuh6GMLvZwYMRylRiYm-J_qudulxZtvuDXRNlev2Wmc-UGu4lx0FHmzNo0qD9GtvF6tKvnCOqYlD8GvI-974HpMEbye7T
+BJHufV5Wz0WDnpo9E6m9S54VfSeg6ZJkrT99U56dEAU9yrlW1dhaZUY26FtYRY-oCzxTGzmXrzkuxAFlq5PkG95-jphSe1HA54xkECmb9KaWotwGKU58i8h8
+xaTGiD2YCWFDAHK5eRoRhYfWZv4u8kieSzpr40RAZT19HNvlNIzGz_qthOfBL_rXpu2HAEGnNz9wP168tTvoH3S-nk9f30u0sMb571c0-XSRVxh5vwOWaNRM
+htQVS8ONuuZvDFaObxMv7jv_6QWX0rHW4W3gyG4e8spZWR9yq7LMpK1C7lyFQkTms1doRzTtZRzca254HM5mrxb6PWyH5rxYQyA3vsbysWv6zbUtvb_iYr6p
+AOFrBExLbAEUgIOpCRedfIBpAW6GZXIaqK_xCE11t8rUgeUtRzz5cxLcZx9btiI8VeuQXW5h8C8fWwcaqwmvK1O2ustlJg27gQLpzm_plPUcMQt0i3m74lUm
+TeDUbVWeLw6a-miRonReKBMvAxKE7p9pRbxI3Y9FDQKLzWiQduFwxWlw4_JuYPyH3R_otl_7Kqn8gz8TXhcoYa7WfC881hlPI0u4rpeUn0FZ-0BUf17Sws-P
+0v1Wl1X-rmmtO4eHERrO1PO6eAkBOhAPsPX-VhVMNSufiheHC4zX3kwf42JwJrMCoF7uUAGy-sb2nPLRq8APLj7U0YWKxNF0kmPmovNYvgaA9TrrA37BeYLF
+TU3VyavUCW82hmjLV7D6jcgtbu9gyvW6uCP8h-MaYUocSZEK4xNMDcRBXi-GPnE8bZt7IS4zojk_2sckhWf5nZO6rrI90dtRTqAmPylxGaCxsBfJOLorp3-J
+EKy5hDPqGi75kG5oga_EZM72YMGox0FfQenF_v0dc9PBRLrBl3-s5H22qSJ4uCKB29aUq5M3as1i5T6VfhH-DQIZ9mWSnJ1BngeMBuzpAye_TolcKtMY7ikU
+9lFum4ieuZrDHo9Vlg1VT28EVsNUF7kgbCrdG0oqxV--qUdbW1I-1y9xhBe_lfWa-JwQ_Dt3DdfuPWpUKkCfUWYa7xwd1UD1c6QM7bBbtWp6QDrjpACSVfRe
+DMLqa5ErnGX1K3iSz0xY7G9a2yBTjMevBMTLvmYmfQSjc9ZgFZRmuFwA1G3clZ2XP9LCQuLQDqZmzgGIf4Q9U3ZJjApPCf2tAJl9s1I9AYt_dnpIo1wc6c1C
+nR6IPrj9UG8QijxyJZGVQ_lkXLctQyy6Pl8Sirc1LLfZ3gqopha1iaNIsWc_0POaji6OQwMLW7O7MoaMLcADt8zTA0ORoAliYMa7jsTIW8AYtpyjgbmKDtgG
+hsHBGP2CmBPKy0He5JAflc5VuPOZ41Sq6Le-oI5U9jptHEAhvCKbH4CKPsZYjK1rgG8Rr-FIKrVpsUb8lTnPm0DarJHWSmLJANm_vt-l6d4lPXSA16Ly4rJy
+3JrnhbiWpvp0k3rW-5E1eyQbBiUXQ0M2CxLsK7DOh5LfFmAt70sT11V7VAFHwICNDngwtGV74W9vlG8stYxOLmTU0zmUFcFuScvMAONIBY1d-UkAyRvcUTZS
+9nmrWJolWKotdG2zoiujY2CyyWWzszhMGsmmXRljitmUH5qoxY4GGl0OZo8-EqG1oORLnMS5wZqPF3xo03h91RYipvtuNSV6CTcvO53Wnv2Yx43TtD34zDsH
+L9dwq8MH3JZtm_S6-lrL-vWvh8QPFYuZaghMhCEEI0W_rXNC3ZLB6YtCwg4kysoMJEDf_goykLdAySl4RL3G6cXUsdKIwsIY8smu3bspHqGkPvoQYWayU53L
+mXRzowxrgH9nCo2oMcaYoJ1h8vapaVs__og-IkDa9C7i9XzOlfYXqQ0NEKgSCoe3tF2zicZiY_pyHQfZqCzfB6arcLpShiDfRhcVQnUTrSj8iK5DNhVj4qbD
+Qx9rGCr0mEfISfsy-XJcVRc1-Jvy9W1iDNvthBYHf76dTGid0cLo_mS-75dH45CE9gdjuf_GU3VwsnOnCWKpEb4nfxYprlrRjOXTZ5H0TuuS9yOdegtKIS-1
+iVzHifGX9tJnVq1koY1x-0O05JwlFjz5rk4yEQfuVypWeWxNdguLcxSWS5UJj749FHkfXw-mTsftAaj0hNAQfqke5sBicyuu6p4gpWAV3xyqbmfc8mZH36s4
+Pu297j_iP4KOHyZsB50qERy9GZOgdEEGu5Yq7Zd6Xq8vT08JLjwVE3_dOp3krXE0j0M8GcpxfHea0MkIPPzuS0JNDkZdEonE20krWFLoDSsJfbrQNRSb03PL
+iy6LEFptkXHFYKUHg99u3KFwIT1Kt80BMOAJFzMiQWpTkukv-vBz5kgxdP7qs_nYlnYI_Pwj38s48T9r7LFQ1hzo8PuV3SLmPs3FlRkIUbsz0nBribxcL6i2
+tYPz0RG_ZC_pp-PnOXhEnuu5rKEwuhrq3tn-6fOEnXrtU3_Ewkv2onAoqjd6bvnxkst6oIg_R69A_ID3BdmRCkHeYjFMdoBsxJknwFtss7BMJOzqEzR2cqPA
+s-oYT8tlUf-W12amXYO796hZEzTFOaVR3eVvcPKTpohb24OCzn5bL7KuTshTiFLptU7yPc0Kx1bGpiwC2RvtM6RlYLuAZ4Fh2SSGvFaKcqhZvanfaDSkR3nS
+5OjIjMcSpwJ4G0hg_T8aRd3W5LD8NN2ZldUGROEENjzId-vIYr6sQ-Vh7t6gub-ym_hGbzQiWcK4L-i34ExmgnRrgHJEeeVGf6gCSbPjkJCjIwmefV_piEbc
+LFNah8VkBb1ALM5i97GEir1uR1-TWkHQaYeqz1w01H3lmViwCJl3lxgEu0WnsjPucuu3fPYxmkaLQUQbrl5EFLJBGiynx6aiXBheUQiZB380KatyqLIk8tug
+LhXj0v3f-OPcfkHXO-wNubp7NE1D4aJZ5JIzywxp7DwL7yJ7FJzx8L9ctx9BeKiGrFD1WSu4LM59WOCB-_q4tqKFUP3jo-dhgaKZouEu3tpIa8-APbR4NURD
+vsAAyHNU1HpFXMz9iVZLXQnuCnrSCLCY-U-eXw1aWPRD47FDsdYbkCCaNK4JXaw6bX9eoYMFC0Qh6HR1Q3ReGakx59qR-1pUmR3bdD0ihcQINyHZTUw3QG03
+ZFPIYxNS2oMCi_Srj-Wk5OsSOz-rgjZCmH3TxlC6kibjoCPFC4s48URdQuveZ8MZl_fT9n8MiIz0zuzqNtLxncmKcTbp6IJauck1kqQJiFfGzf_GPFXy3QHy
+SglwrSOvB8CCCISl6vMFqKJTYcVnPvQ-MeJShiiqCVDBvRKHxfbXUzcUh3ySbB4MhHQ7MHJwLqi8s4iRhIRIb4km-KxokU-fBuGU_S8oKtNxHTQV12o5fquj
+7EYcJPmeZu9EEHjLbKSoYqMr3tszy8xBUALRd9eE0PAGhlOZzGM2BYmhaEKPAV0tuCxhP6_onOZFwHmHVweddIIEibaxeK9xISCE_h9ysMZ-DUN3RGAa6kMs
+9i4GrDWG6_TXeqxLyash0u9vDdPjx7SGQiaBLrDCp4WbUkfdQjBbv_r_tUyBvkiViEscTjhGehvBbGAYrr99fF0ClF2ZIFZtF7AA6X0fW4IjRNJGqXsnkB1T
+esvfl75PB20g0csueR071U34qHajPvhvUTkEvBYr0Qky4O_1vMNWDY_UF7w0gFTlASxNkUD8QzSqrxxpAka4NuqBU672RyU6JeJI3XG5hD8QcktQdpnTJYWp
+W0XcD1vu4BjNbVgicXBXT3YuGKkzEHs99TQqGnhYyvgKCTRmejWm7anQrksucjd0pMZZOYwqDR7leqwl0_QrgArQEAjfmx2AzPO02bx7fCzls5rruGW3Op0r
+lU42V3B_H9oTmOFyjh8xoau1k_orCVp1XiHWXdqlD-hqGgP7De-ur6u4HPapz0uEDhTlwI_iE000DPgb2LOVkTBfIwwq-TXnecUBZAXWBGwYsQCfTu2UYho8
+sRzMT2BwimmOO8_ZZuuQBsyMIMt7Fhe_WVrLzQsJ-HBpqutVeePK0by0y5zv3obbupqRjssS3513zBPAZUj28fJHBRrmYkjXrXTWzkvQwnWR0QtpPX3x1V1H
+-B9QjDkq66V151FYNnyjZd8Z0V5iyYEnHHSfwXlukyFObldn-hZ5hHyjk_-oYiyGVRcH_Z-Ytp1JaDo35OuYW8cIySY8MxJoZ4ccaPervbisQlXBuA7OoBaQ
+RdRu4vWz3B6_rOFTAYhfyTV08XgXI4eV19PmLwct00lxStDqlbw4e0fAPg-yQP9iHBRWWQ31E3DqkxFaZLmotIb_tT6MPNURMUCu4158og27k3dJ-5E76SoU
+kFk2aa-A894j4yjDZYDr1KWw6avX-Uz5q530-e9SrV0YhGQC3qFuMVVKb_GLPE2RwH7DagyxsVvu2B10lCRuskolUbZjuJnN3cX2xo_TZ4eo6tK3oJcxZmFh
+2tMIIBLMd2DktXq2PogA4PPh6tbgo5hRiYAymEqdTRMOLiOvc6MkI2XwIZI2J12mXKeASe2ZdOWc3irMilYEK2OvxeDYTT-1V6vzg9wt8mWQVp_ozK0KDxVN
+pbyVUfnKFF6vNiaEawgWyKUlM-NUZSLFvDVLh9mi7IHaK42-4BAO-tLr22boQJvXydNfC_sL5xQiE0ZvTzTqNsZxcxu4l55bhRFqOEzUCmeB6ATEcenB5MOf
+sAKtjZHE0fPoX-LFwrfsHioZlBwUEGPBatuCc369_vVy0ny2nzlxpYaBbaWBBJAhLUBHLqIVBLR6vuy2pvCiXva98yaNCnQhr_OmrRuMXRitjgxWgZqSnnAH
+rZ_cqE-d3YrrlulqcQ2W5IUgOwO6N2YP8lyXr0CQyMxGG1k3qE1XdYM_DAQld2GFRxR4Ez2boy_ze1gbLhzMb2jFlQvSRDm19D4rDeXogyBDvTNdCgLV9lJA
+_fpH1fGPilBNT5zvbZnlvXGX_al7r0yYQncOpTT5905e5_v3Yhvx5MhHhuY8QpaYPwydrUzq4NcmpO8BkiE7YT0DAof4XBGzhsKZHX-m0-LntoPsKs2T3Jix
+nCeSov3MlVRp_UGGCxGb_GB39Lf9GyBpPVyXgVc1I0SVNK9-Kl2Mm7B_iKvdh3Q95giJvhjzgeJ8q6iVSs2zsoVWkKHLwLYDKpSvhcP4Qd6sJEhldrTBzC_j
+7MWF6BzinVyisuFcQp4fIKwzQRtSub347gMLGHai5SLlWAZXd_Cb-IW5MaMwujAQOm8Trp_KhWIalAXD3Ez5wOnBIKEAeQaomyBRA7TjoXabGtqSwO5eP8iv
+wr-gozfSpI_xYt90OIITryNRfjK9leJzIMc4SMbEZB7Lu2aVkD9FEL3NGHOAyP2DKDdVFYBFcvMBwIKstJnIMiDg-u1PdsO3FRT3zYcij_Yi6VQmYCZCKgi4
+ah6Al2cUNqZ04_n3UZkOU-jSd2B577syRSPzX-gRIoBXJXOP04MtIfuDHM1r0f0fQau_s1NVxANAAIiGAWIe79uhrV0d-bS4-C2dkyoHHhMGKovbL7uOzHEa
+ZKiUUpiWUqf04XAZrzY1atPOJ8clQrb_WUaEzZReIEEs0osX19k_VZMkozEk7FG8zDcbyITCfafW62amdzGcmEl_E24KKLDDcxvzA8s8PZlwYZ2thiZdLX15
+8uPHVVWfitjm35AwP28BbyafYynn04oa29hvqVfebCuR7a6qGzDEQpq8a39qyzuxv6LFOq3P0oNUbcKbqVKE9MsxrSzW6oMAUB9gZxoognSiw3-9ovXNVAqr
+p63W6SWTUHCnTSMDfZfVxOze_MOP9UXcJWruUFXx7KF4QUE9zxGvA1xBB8c1onSsyYl0sKAIDjHfNXcg5T1huUKVe3bxlEGASaOHK2ZFC4yn_m5_yAiezjjd
+EAcTItcq6ZELEA1adOU3yhcwNhLyfdDr94PyK14BH4PuIFzn1Nt8jKovJQ-atV9TE-KuyZq85S-fFFFNn6YZ7Mhy-wMHNGzkLMxidGYahl2Jsb3y1qeuz51C
+Wmo2wt2KIc6j8ItuYV5HPzwIZqgoWqTcSQrsVY2p_oJVVH7fCqf1opANCcBmXNLzWZ0tuQXL-ZJASyjaWLedsIWDWEap3HfGqDVp4Ehvwail6XBgK3vtBkiH
+rLmy_1D9VIABm-0T8AbxWQ54dQUJF-YX736OFKqMoYdw8dWT8IbR4j6YVu87JSqe1baVhVlZHQFRwrtnG2YKrxC702LViMTvabIXDN4vjiIOTFFN0O9OyMU6
+Wk7r3YU4tAKG3lnZ4nEXka9-Z_bG01A0usdtXCuxrdYoAo1CN9bej_YNfgoMFSuAzrD8okqd6xn0fV3SyBKf1dhUqyakQhzMqISzVQquxyIZG5F4HyB1iH-V
+JYPhLXBVpFRjBshBt3J17Oa62Yq35WlYSYsJtPofc2YMPb4FCMhJ9hxg0lBvunS86u3u2RHIB_j1qnOsMqzJ3gv8a2ToGhjKvnYAlWETOSkj88j4eL8sK6Oc
+Yh8iAZJTyoXGHGPEx4d2lnM9gj0qlIutFzDftG08gE7-gGtF2XlPskIDYRFo8d_dbBhoxgfUNkUIkuvRh2JYcJP0m-eARUIKHdBsQsgAL8VPS5DFgUBeDy41
+IrEjemg3RNhERM9AN2GdjJLBqD1PicD0p2UvdT6kzBQ-jZtgd9SY28V3IwnZM667P0kwDizZJtwrUvEbNVcRlYlDmOB7u-t6QQipyXwpwQZwxGaTmDDbNOTB
+99kqyXpI2xyqED62joQ7xhVyktL1vj-7WE5oqmenXkIYVbMZEMrOqiKVx2s-uaC776oOhi4YBp8BtxpZ0CgVF-SVl3YpEdEDIJh-q7wCa_cOKvwOl4YrITGo
+1acBQbvu9XzDXivN3M2Loc5OFfNbveCkJC2OmBf8hJYqZFTbuY10DAQbOiaA62netNmQUFX7VSp1KehlXv3rliOADwijdnt5besIjVLp5hzuOwWyEj6gBCmP
+YWSndx8eCQSFNFlF57BaLzvMIL2jx86Ndyu6RZZsMjKl59n5HXRXtROwqT8cuKe-1SHrPn8BKBuDzOOlLppUSwzBHObgVtrDxEIUauBQoqpgZp8QePwQVV2w
+8Nm9cJvBsaeYPKDoZiGz8mXr5LKPl7e0R-GLn9dWbyjt9rsyhSCCf1bk7gvz96sfCpTDITQI1ohhgdfChij2ce53LLlYFpcnZxoQ6Zws_lqGbsBMVEd8FsDv
+Wzrj-vbw5DgzS2jOY79HyABBEmolUPBfGVW7j_5lgtkATmY3smi_0YaKyplqIM9QoObeMV0IB65G9PbTaD1YYPPAojWdrrQ60dOmfjmC5cS9XijP1HM1NHw1
+eaUdnFF0PUpP1-LHxaW0JrdenCIdg1_A1a1ZVrmPO5LXsVxBR0Ef1JkgTFzmUD2I49vO-HbDObPEZWSYt2FfUsB-z8df5P9lPK6uhfp7r3WxHJbZOsQztrff
+nhTKy2elBJ6MEUoqBQ1T0o2fbhof0Tv6YULGPMydwy7DfcMjk4h7TaXnvRy9vqXZXH2x-Vzxdl_Q5UNu5WgNh6Mkqedyb_V0xGFR5qXf9PsC8luCAa-cyEHW
+T6FTCoSuxMmN7gzysjYEuTgpTYaBWQ3PkjYe6_ecvx3uxsP0Yfnbs1FIa42OcDbEBVbsG855D-6VTG7QE9TB3hLMvjKu2Qd0MPrPaWlLZjz8TeHYTwF8xu1C
+iEKdZhjilDkTmmqnIEP3j8RYeWwE9h-zYxpnDAeA5tt8eiQSGYEHaUWAHLy3VI_oVd1rueiHpDNg5D0HonvMquJjZwWI4k3CB1bdqTHKB0WZJWITtgD1jLS5
+NtMDJpBWHUe5FgTQ6HpIlzTngvlHcMrl79VjrCC2S5-Zzq7_B1wk6aSDnHj6eg7X_SsQoVNd-bx7X98ErKLCwpDpzNBHj_VqftuqCNSRVxNy2z9o4_GYUoOa
+uiDHXfqa5u-laj_lUykq-0iByZx2_3CZDjB29nsLnzDgWAwhDaJKYTyw2Lym1UBDiv6OQuPp5XXYUipug2N2HDekWVxYtnKjjuJu3HWyg_Ta58yVP0nnOx2y
+lU94F_prSXu9buhkXa8FATx83ioFgjtenOMRIuL6PI3Japslsj88yflSV1SJkL0ha3NdaiGAwZBGa5OGHeaAgYNWrVbvvwk6t6AapaJTNlvprGYg-JGJ8sml
+UjwhpfpYFlr0qyeph695gIIHkejyIgD-u7Dign8OT6e5bQfvVl23jAgkgeJ07tRnIWtfwPd9LVnU_YdUm2VZ2EXLQSU7jdCIc5qjHOQENswXoMnInmI9fM6O
+q9-WJFS0E3nwlKa9wMIEICfnnQ--y9YLvhCj41L2GGf8cczU5BCou3lEQ6Ho9uR8MN8jMgdPQiCiGNg9xhqfxXSCDJkp9S-ryObAcabjp-S01_afLHvQb44-
+DwGptj2yMRS51ezWrLoYI_WIT718eM0uhI7smonYekeeoTPwV-MkVGCEoPyN4Efv6OBN60_PcJhoH3HUyBkwFPxP1QYFeJwYGaxKpI5jdXFG4WK9IhRy85tz
+M8N9v7-97fW5k7ftt_9CmFqT5U1oLbB7FxtlNsjXNUMvsFDr40PwkoU33Ik4TbV-5Drw09tGzN7nHKAoeiSjL4UqTpImDf9HW5foAKhIlKzCy-mXJb_B3067
+H7ThEY-v4ymNqvAYH-Sy3uBOs2lPNhYJJWJXv_DuEHgHQNR3B5Y0APBg27s3lcLdZzYPrbXjtM3HNl4P7r9q3iq_Wuh2Dipza3mnL_rFMQ9Z3QS7vAM05r_r
+Q1VrKvaGTG3voZg8Ed9x5cmLhGb40KpnpPbv7GcoxBzzL8L9QyMHfvaH6PKKKKNkNKsB_i3Yyv9oVK5F6sqgFCuFCCaRWEUhPQ3DIjof4tsBNUbXZLpINwt-
+A9BJlgRidWk6IX9MQJxqKpmR7mDnGpODPR8o__Yndh1pg4oCuy--XSr1LdOoDPu1PKNu_LcPROpm3RAhVK_hFDsSqwyWsye-muYa66ov9NlNs0gFEzmXkGKO
+hnDNgiRk2daeF-laCFyxjEGH_Umxabt3GLXJL3pCcsKx2G_zDQ97Ijr58axlIJ0dyng3Z2sZ9VeTbGAL4y_QebFwU9xz9zK5N4Tp8ODB31tWg9WD3KHl0v_9
+AFxG0pch4mriPcW0BOujsj9Hk5epgdxX3E66fhm0oGRSpKi9asVgHlWULkFWpcPccngxb5M3tv6OB5F2yAUCprbmiyVXp_0HxiG5cAQr-p2jOq1JGPOxYRdO
+p2xFZ_HVLTRk67aUmryQnObQ4an9Yi0i2pVEmTuDHA9I0NK6U_Kv69l26yPU7D0v4NPqlpSoOYc8AtnaOBc7dXxC8G-N2evS5WSwmwZb6WI4vACrkDzfrr9d
+m-en_tAmvt7pMdxGii2IYiXSSdVUl98ji1evkansuNP8betW0gRYfboQw9FzzOmtkJPZdKgKLBTkQbQLJX-WWtFY9idT_1aOAMJSkquKfzDsHTqJafuPMq9y
+0lOW4_XNV8qzU2lzwRYxvyV4ZM17TvGWq0Z5YipbEUV-deqmN50LMCl2ZJfswWQubCoKy3W1ZtnoVlH_jaDcXXT_NUOBrv-l3e_B8zY0Lh5JXkZrB3ZhFhpT
+lNdA5EKbwI9VaCnNtC6pkmUeVaVi7QQNPFkd_IuPMGL2bleVyzaKeW2UtNOKMcH_Fw15TY2o0AVBYCRLP6M4B2oMzCJrcw_eDlMVewlQ9Cl-NurjCajT2JrT
+p7w8zLdFGCO25oyRdeLbzTpyEeUbyS4wJFzDrMwdGyZMzEXWa_OZSKM7L3tb6aMevJ4qeQ5otlC_teu5brrh79j_bw3mbCZi4nm7EaqYilo1GmwJRQEWnIte
+KRaCYcXz5WDKglq-xBfrSRSuDS1rf3SfaPY8itu7ibDi00tYIJ12tmILvs75PTwtSf4buSBEZp0MSHQUzfzF0_2R_yS6mkhLTYByatGASfJcQiedwkrpU0KI
+ShC7FNTef_9dZKDA-yaPixGvfwVT_W9gg1kialA2HzBsDgH3RwMOJE1agR_y6S5mvFkal09x8CU5i4br-brUGFX3Dmcs-iAzFpd6pI4-HpSjN9iXs55dcjlK
+z7tUCC9a-ysZLINorMHydT-ReJ8LeAklAmx6rF076s9mxGmTfkgnsyWR9Jo_uzGnzpZBMTwclutHbsM5WexRvbw0X6q0h6ihiHMNYRSSnsbIkwx0pxZem_Zl
+4ah6V64Ow5dpxz-dPsuMKxDsWYU_3nVg1frjgjmB3cH-QeixG8ADFk_aT0wPftJkpJSrrPmuWQQsawzp83Dj97laO_OxYmoBYTU3pX-zjqq9hIM9e4g7Ua8K
+emRt2_UJ3HGt3-5MSdtcTZCJJbn-w24lzGF70KIt7nOnejdyzLah2UqWHokKuR2cUr09c1jMzIPaHxfVYgzAOtHvF2bGFfJi9hAmk2rt0uPp79KagP_wkB9P
+1d_fbNvgBZNDN3PHVgyYdtvroo7iCAvTpmKBbUQ-sjbQtmVUVhzSDQa8EsN2PFumYNTow7YgHaIVnAqVV5BLKQVvO5nG92p2S3eUvv7NEJranPxmwJ1H1Ijb
+MaSuRaSb6LN-QHZ9n388ObgKhAeB20-exg3nqQkYo62CDfzN-fPTYJ7RrD8kJAxj-dCOTsEyw_9Hp1DjsxsxUyFH5fsKX__Cku9wUHfresSsDBBmcn5NKi7Q
+c9_SNul7LRi5PQpursGHz8p8WfajwMyWapp5n9p1vmgBZVkt8fBXl3jYn-YJO_DlCVch0qR5znyTOrdbvciGQNE6PlGRyXNFSiX6_wzdedyMA6W9B42evqCy
+O10d-AGhjxtVLpjYEqjhgKGvpUY-HSsCWQQO-cCIKMPITKjuzfkeLMkIlSBdQvnJiVabqEdXEVGO5nFpt77csbcy6XwJHVv5dSzf3K5Rip2XP5GcYP8PpvOW
+c9b_Cjg-QVTpX4E7fuX_WCzGO50KxCWilaVmeFobIv_ljJKpvzDVaDMnFErfhY3g6SPbVr5_K1ijfVnINj3CeYRzWtaQAgmB7VkyR52kMjYPLe3WJgWipU0q
+n3Egl8_3MWaX7Y2Mfm21bp3mQECK3io8qdX0An4JU4WVn0zD7pjiNWSDunBPsivV6cF6ylOSbLJnOW9Lm2fpXp-hzlRZFbGvpZ-_ZKdTZou8I8TzRE7BCd0o
+O_rvNnwigosSeksx-I78NGiTjxcN4zODHV1RyTfiqdPyFSduRFE2jrkocKpDAm9535egep5CQ10JJm2Ocd2mqgCIIu3r-omg7ny-8IuHL-JVSCWK-s03M2_n
+TFAlOVrxQ7zVxzWnBoxVysa3lDeTU-bPauCW5bGSBkx-ouWUA1sIYns6N4AwHeFB9mUHHL_cVDahY6MFb2Ea8rwpIfR1xJXqnnbFg75JTN8wMo0a0HF6hkCx
+grKZ9XUTOjo_HMSCAy_7t7rgbk5VE4p0uOvbhICSkJNTf7z-QnkCISqOb3gALYAC9gDFnzuAIuRhrz-CFNHagnLK8cEcPNHlBdAjQDS9poO41uWy9bCjZ9xy
+5UpNOX5MPP2FjK43JxDkovzxeTGSHtqy8yNKxcHM28ls5A_M5RQERho12rdb6ql6QXDpfga10Y8rnYDSdr-O_Q3ARtICrHQOTkRRBFv2Ubp_OLK9_OfDVhv9
+3VZ8T_DOqK1Cgv8gYlR471tZqhYBcVBW-iNmznLmDEfWlrOaxoYZuKxuvMoeaEoYjP3gd4JZfTf9h3hFQ4wOnzcIr_LaYVqIlc16CUEAIIRvsvRqs_Xzp4s_
+HwC_Ymk8DCaTCFcTtl4KRmAxskk3m0qy58i1OfaX2QUdLki4PPI3P97UCLxjXjzp3pAJSgLZu3_WcBto8FAL7kiZa5VY44l2WS5JC6Pk-U-uA3q0tNWCDVyS
+OUCreO-_wVn1__TkYitb6XKX0mA5CL2JGYYJ7M9Vy53JYPla5TITbJwtN2ApSEllrxjve9cwBpJoo0bDKpyPjNWrL-5W7PqIO0mv6VZPmIabyL34PmgTqv_1
+JFC1xvEMGSGTjtQX3NV-FgFFR6yAaU8QszXc-AOE7IKf7LMugCOHYQet4h67Q9hVKY75k0bMbpCk5vhU00lNktzGyUpZmWQ7e424_KMynV0ZGWjLNGyIbwmA
+X6MaHI6DaA1FyTM_xyKqCbOLJJfm0acwSZq6aiv1IuMooxVBm030tbFc6blfcNl93kxFmSSTIWSA3fBo-LeRSmvSS8feReJS2kcCwyFg_F8wborux6GyIKXC
+uaOcqonkw8mKFxKjJkIbnq-7iX9l5EtiQ-W3MD6i3r5bj8FVFkhWS-SHEXpZvrnGsgmPFeHJxPwZ0WmeNYYOQEIuXBzqJLPIk-rSvidspBL_v2L_0c0XnS7X
+IQ-f7F3soHrjKRFGUhspUGBInqf1A0WlcYmXLF3g6FYV2XD8xjnAReHsXg1ASXsMdOZmoyEagMH0bDIEv3HkxbYwmLoprVZqsWvp1mLfvgamijBnxpFEetSZ
+6d-eYrjqU1y4aB_ZBtEtuKEczP62Xp6O_Z8R60Bts6hMVDIbT76-DC610pNcs-tUbyiiN8xiye36L4yqXcVY05wGvYBgI7NJiOOrsK0hQw8SeKJ0BnexM7hC
+WtgE9sbM9OJGB1LDkoTKWl6trXG5Tw9oV1xQNYQRPf-h7qZL5DvYB69bqktIW3ZZLRGbl40aF6LI2TVW4_8V7dIrWhPK-sU-RZ9d_X4L4pvhkusYsA_uq4Vp
+vWZOmTrp-I1OpZuT7cR5oP4yl7ZDoQi7sZuNrFfsbKc_t28y7Mq_uLAQmmgQvp4FSHZbF_zTDsmYr5cJOPndYo_nN6Ujs3fI2Zz-ACggRv8ADpj96I_OGSvg
+4UxPcSEI4B6SSLwOw37kOIwF_8RdjH0VDJWEoOPNui18MW0fTu-_MAZUfIVX1qAYrG0ogvjzFkZHAU47vTVIS9pqwAormXYOzTwGJgh5gErG_04H4zkya3kJ
+9T-wfDBo2IOKcpHeYgadaSndxh0AhZZGS_CP42ofoSWoZBYYJQ0g11C6xHCudoXyWas1S_Hoho7ZI7DIEXOVcGwjQ3ei_VqDgv6FF-U6C1wY3QdiwA2OTpo6
+xBr4JdsUDnfB1a26jkpq3tL4GYa3vqVLhYzWKeTpw1zq9SpMBoTFHk8sCUSgd9zMg14ZTXx34BFUh98mO6DhyPVxS11q2_xuuna0PEVjEH9RM7AkF7k7RZcB
+BxG-5TJeBIEqqRa4EfP2ks8u7Fi4R1ZYWXdw-12xpdQnciQ2SAlR1YVeKY2ogWQwobHoJ3d7p1bcDL3NqERxrJwupndus6hXij_4wRHieKrRPORDOGn1sViO
+PTbA5-4Nu8bH0OhGK7XrxApDynjAkp5tWroBS4ewH8F8Nw7HUVa5SXGDweQU9z1tc7zbIx4s860NDYT6Ib61KmNDk-vEPBNEshNoFlohJcb3IgdqA8CXou9U
+siFUcsR0K07wjsIHx_Ub5KabAZ5E0Ol6Lj9B9UQkgmtOgq5sah5HcK1aNgWDIh6W5HA31UtzUfiFHB44t9PiqQrqqdswF-gAsUavdKp2hTva989Ji6fNbzLI
+trjmukMEG89_oXj3dkvNv9YxZJKItBDvzCYxWNYXBpuze9KEj1BT0HJPIB6LfJ_w3VohvUuADS8Q6iW3iGG1TaDVP9Shdo2-5VuMTo-V-v5_KmpTIu_wU468
+nLgG-eb3sSxH8AtViXHfs_OWwl_fF_GOvBchGoRBrSuEJfpFRjTRiC63zlB0WhWicYqefwEUSmAlAnyXflJNpKyGAFcw8LIvGPY9DUhPNviR2EToQMnT8G7-
+KVHWYxxjyvjH0kDaxPjpGxOVFIDNbSCeHB8q3VdXtUV2nAWhSzxN5l4qgwXWGCUAfHzF6nucrXHJ_uyS-1YYSoheW_YqvLeGj_af_9bI9wQSzKS5k2egcYvc
+ozBTiDs73pgMNoKLXqfhwUxeuYROd7KGtzTXVOCwXVFwHZoPg0e4aV4Tz9Q83tH4TlVckkfhPXjolDeqQbx_UIGtGKW-VmZ4CETjZwiSESH67wzfMw7t-C_5
+NtK4SZCpFUCKJLrFwKjVfrQTE6q78aLuFxGQ998Ry9_KiRqVRqdv6LGUDlvIEbCUj51GGCJNHbxIhCt5Y-DUVqNDQ7r5mrtq-zqJMh3_yWLUGASa2pEJuFav
+oAUDwq9X4KMIgofxlCtzvfO9JoaPUOrPSKYnvp9HUwwmtt0beI0z132-rhA88GpaqdU2v-j36_GDa5kP65X8dk4NBH_8wauXtSs6MXMeNQwCi6Dki8NzcS4o
+bfeUp_UlMQg9zAI1zsTDKT-sGM0YJpE4bJzLZI-iMLHO0k39ABFtyWnn4_PvfmyXv_TgbYbsKMm8q0EpVMfys3ZZCZRztJOnvn-yZ_IkaNtvEvMWIxlGbl28
+8zufocxhMNpEvMwk--1KQU2uDvtuOkBEL2Hr5xYuAS-6X-zyLTzc3DXXB0E_5XJI2tTmLAFlaCW3onHl98RxJj8f_3WegAdl7AAmFflKFQInl5LSRZjPesDk
+1ULVoGkimWTi_NAcKw6T76fk-CO989YxKymBq7BdHsKuoNPvB54UDnseutmhzYl32mt7va798bXipdHAQEkuP8Z-Krhgd3o8NVmEhoTzGrMAFEFDOVoqozWM
+6xxWa-BpaKupsYfShX4UCMN8fK6bwOO0_GbX_06SFYbYgQDvbsPj49RgbfuTCSSfhAGC-iNEnaKBKpD34_QP5wKy8Cuhx43Vz-gZV8DZ7PwHTyPoitp4mjkK
+PX1NeR6R3uKr5dlYyjKcaaEvVlp0r_Qab90oGAygzqJN-lfnCDQhxe7m8D5pq9u2h-aa_VgNB05MGgWpHv7UUMZhXK6QRAahWQa5IwY-x7-lg655asWwrepf
+Kg6r2j9qKJrlqw4FSv03FMQS0OCG-YjLBR9mqbDUAg3fcZSWEB9jCL0hRvoHUTXBlCr4uMvSOgPvzWKh4lREp02iL3UxeqXw0KWtmguhWNgNdCm7ADFJstgc
+7hjhZxBnyqCgzJDCD0ydX3DLFMAbBYsU7T_NMej_tv0oOQKfUejE_vJ9U7O4HCNWJ55XL3rdix2tlheOkgRH65kD8yq0d97m76dfC22mkXuWbbeeRwljF5ko
+hNQxdCA4FR2WouGmWRUvQ_oRirO4jQLK1DFC0ALW2WEoH4TvuNxjHJY829WYjEJ9RXBt36tvF3pzmuV1n_B2uAyz3jQMPrfi10Ase64dtPCEaf6qlcdhW3O9
+3JGR_DKd2f2-B00WsWYdjaHyciUoNG9yvxdHvVLuh1hj3ZVg4yR62BE-fmGRb3jQL9ivtyjw5_CklIZuxmLk72-xtebMFgvDNDztl8pemAeTEuDgzC6WYBCd
+NzE5Wp1dFgc8-Zj82iJB3nCb9-NouSoBaC2VcMqnChm5HL98ROlNd3GvcSWdxqQPlZyMp_67psZxL-n1orCveuXyKIzYa5td1TDveit22H63DzI81cccr0vx
+J851QaqrcJRGm-I_xAGC-PJ7QYhhMUlmxpeLxzEdrHTAbI7iZPvLhUD8RxNsaY3UD1dc6DzFDtI3TGpX1copQhv3j2S2A8gl0AE5UKpCMbICGdtxviQXIltM
+3Hq985kzaabWizqQK6Xlghdz0f0nPqq8weH6Yh3qq8A5PA3ba9juSwdt-xequXfU2_V7vFYYsBlaXg5GRU0EDBXlHKN2wxZOgwwv129PuXMoWwdZz6VMWbYv
+-wsJSurt77gIdaEotUEOkpGR1pkfzhGJ4mzlERZevVzWhyaJHpv3nvFQWEcyDV830wFDsY_h3XnDc8-TIMHyhwl5DpW3HAX15OX2uF1UgZUe93O2viv5CdbQ
+WMi0HfhHSD4xMTQVSsxQEf89KXLnKwxDHxA8-wKHYH2csjg-8QpUK5gBgtAUrENNjyoZLkbjp2KEPfCT_O-M7_acKYJZmf23wbhu1qUsswG6tehg6mnHeb7N
+Ad2q5jnWG-oOrCVbeiwC1kd-qu-2ypCAeWbLf8tZVVC20PV2vbXe6-X5No4GrIwOqlnQ0w9GfIa-fpesG7_FCr9o5FCdpvP6oIvoiyB6-SYNO4oAApIVu5n8
+iJpv-kl-crx3FiXFWEp9HtPj2Waz9hQfMNqFBS8JqWT6KADrQs-qKk6Pls4O4MEsdPZLQCF7VZ_MnpY4KL34-B1jomJvUNybGlv5zMesVBUdyZ-YcJ1Nct5x
+0Uux9imWsm2pl-BnUSvbzXPqrxRKrTkp3Fp-pO2n9vQ1He28tj6u9nJ_h-cZw0jyLacK1ZQcpF49TAcJPS8dmLhZ3-6e0H7MpTagTFvBVKOsBnc9zsMDZpRT
+ZR1Tgs1IsSnvhCrRcy-facD7xSOvOrWHHGnfZ9vlRCFUNw4A023giV5ip1HyFcaA_nTlz6DkyTLSis0Q2LLH9yMdHKqv7-w0Av1-DtD6I1v4H3WPh7z6889C
+jApMV_H-E38AvG1Pv3cTJ6I1HQGxOpXO0OvnWh1iVhhoRaJLNrldX3S6_1DqU9o6zxkb15YUKFw7c-ty5lDH0J6-gHWTOS_2M1vnqD74V4qcog2WzscmMTLj
+br-NxosZVBegUjKvlRK57Nv4TtU1s400R0vXtjhJGdcbeW5_H7TJoxfwYURNfeNaDPODUWgqQMbdBx-bru3z41X-j46i2Ylez9ANfKe4fzsxBaahmIgM9iRa
+5txe2CipoGAw5bwSiF3F45ZpQqyRBdmbY6Q8AxN8rTwd9hVMKEuW5v1K7cB3blVkxe20_O2CVpH9cYjXc0qktBmlh-PmU_hbwohd19sYeMJqw9Y_5BNrzbor
+HNJwKtx3g_fbSY86DqpyHc8Yfncz5b8G0dP47kz-5ImRm66bffXM6uNNz1SRN3z-6jG5PZG__H0_6G4bQy-IKgab7YBk1xrkr-ol4HhOTSoQaJnctUPSiawr
+LQfUKTNas5IAoOZObX365ZJYrXbH1MpOk9S32HObMxxGa2M9rWY3d9_KxUgsfm7eaWk-JFeJqDw-oAjdY9hgNGHd-bW1f-UwluM4VJ5BWTSP9vC2tF6M3nEG
+lLMEezKEzv9k3_7cJ7IauhsaxvOwSIGEZrC0wihhPXmRI-f50GOE4ScBEIo-qiVohS16BrMQvgS8YBd8noZfx_LQygXcJDWVFPhmgSNSWQAWJhx7tAyKeBZc
+6C0s42WWzRzY-wIilvlnZRHz8Co0qZUQH4-YNFlheMeM5RNdFcoxD4unoKi5cmgAYAUtXSh4a9oZ224B9OX28o0n0STnNyBn3PsenwS_ylnqWsYWFWd1piYm
+2awzELBPbrwefLDoa0BU0UVXArj7R7HA1kvEMPg4bTZtV1eRhMm_YiampndIVWLTJTEN_TvkCf_CiyqtHfw7yFLk0pGeg4le12HkuBxhcJwPGWgWouP0WJ2u
+y_yWlZuRwZK9dmfMe_xk_pAHwoycpXn6ooooHFGYrsznmso42EMj5mpHcRxGqtmRf0ghTuKtF3Z9T5e6WQzFsVVlYh3aUAZmvaJs3ShJhhTRBRKX0mKla09G
+jlXXAht5O42y_bEUQiWkkLSgnx6aMPCAXUD74blv5JlWrhno-sjmAIubw3AMHJSE38TKfd_7TbAaU6BqVDk8wzIF_97uf5EW9NZgAJmL2i30OmJTrDzVxMD3
+SAVdKM9_XD96sPh2BpmTPINAL4HxD5R6Hici3S_g5GMShMbLe3fM2svk0CdhR3nnDhZlxybLxfhAsua0ceuj5hScl5rBQ3qrC3rZTURh7SQmmhpjl2WvYha8
+jbzvhmZl7nUMHGZoGx_QKuHktXBzLD7XdOJrYwlDdNRh-NFVfz4MG-vw71XxALHzGuphuUhl0XiK8_4ppWT-drnf4R0KZ1i4QnmBzgoht9A9aLnpCZI0RUmK
+OV8RB-6qQhEqhZWpEmGKDamNbki7NnN_vjkjEfJckH3cguv6t4AXQ0kWj4AtIKQhY7r5-AVV_BGFsr5uFATeLnesyfD-10R03rATj_HMbacjkq3vYYxrvv17
+_rE3Vy98HuOPw9DtyZHO0VT_L7kb3BkMubsvcCMMXVoPa6S2UZsTIXQ-Pd0peCj1D6ZtUFKgoItyJxvbH6pPHaqlqD0oaYmaIC4K765-P12DjzgS6iW61md4
+FcahdesZoG2oZY80R_FZgQkDVIH5TRPifwc_gVjtvqFH1mwer6etMENUx-cjel5r1vpJeeqTU-ejT-Uq4BUus8Re8CcyecGg9AZqbnWK7taAsIvB2TIqOYX9
+ADjJeBirne50a2yzle6P4-XdIFEGot1gkol_I7D2F98J7TSz1DmImxsZcYiEJFOHXwfbnyUIou2kI6hOKlBFFSRCr3HcqWY_7DkqxzdmPCRb3wTW8Dt6UFma
+_ptmrvRXBDfkzctpa1vTnBb7MWuZsf3fH74QtURj40Tpqa984EwAvOPceA4EoRunUEnrX-XYpSL7gabB3wE6PYo_OB-Yll49UsW1pepcF9e7nU_GziWpXOa6
+VUf0tdQ-PGDKbZAeaV9Q1Ul9Eu4VZaA-nDU5VH6Sgz-Q2mdS9HbhBVOeboP5xfzqBnNuMr8ccRhG2wdR_e4mfZyBbUgVifwkv4UvgZAfuDvqOjdB68Y-FOCm
+XCZuzqYyHrfQA2bALkpOislWrtlJ9N8g9OeMCO430Vey26GrhpeQhN9g7AIQNHr0NRAl6JqNSGUwsR0sYtI2RmRFn1v18ijRSgYrroHAhemWrbV2cKt0x949
+QSYh-OcS7APhThtUw2YhH0Lfw9U3YzKFtn01nEmqa0dCcV8_eFx8DTtyqCAy_pGFox5LvYgZ7PdiQzBzk7qFfJhuS3yXCpzRlnFJCvOWoWw8-sCSkUsxWwXH
+Yna9NXKCPtANyAdArwL5TnWjnwdlPfJ2Ptgq1p05sdg8Swqd4A8emqAqFL51peKgjLGXCcCdE0U8phic227h3y_fD60Ob6T4MIQREDUjpvHLJWdYxuCo0CmB
+WTpBa-HORg0WjUaIwbRKi1I--HbbHRirlNfBZ7IU7DTvAWgDU8zXqYRJFrURHEa3zMmwCBWFOPLq0OSQBgh_-lNi6yOQC11zCIEazTL-UCaoy_MTe4cZNCQC
+trs2lot-kx5GXsGQy7kaV3BqXMgQSVMkVxvT1Cer7kpQ7HGnMcbIgiKniwM48C-jL1ifFYB6cSpm6hVZB-CfMmUNQ2463TsDLqV5ytHs44qCxBpKAQNHDKbl
+OF3dbz6wy_Ao4-TICNrusEU9w84QD7MlgdVtv6yfuaVBs2py2VJnmfJiX-tJanfKR3EUvkBd6C9gyoMrd6LzMPNQOJh2tWafRU-gDooUZtJELULRVKlfAvVt
+X7rLub0WYRkRIPEoFrZVSLpOc25XaPu_oPoE1ZN67-sBt3UvbmISkNZXNzEMMT6_Nt5dGrmmZCG5bGxETUxmC_uihunmBkQzDLdS0YPfPmEOrY_d1TOMVrXp
+GYRMLkqYiUVjUKEgPl_A8vi5CdBGoJ5nyOkCRbKfnCbgKee-y0eqnWp-gIjodI_Ps4c4ZbKx0v2vpDvztclQNtCrsYIF1enCk5ODewIahyXIEGAKTd5yismv
+6F3OpeOzUdEpweVCOzQQqzHKhxAFn8reODxt4FdGKQ6j6sNzhTIBA_SLiAFqKPHJS8BNch9iKqruS0rmr751Cu0XHSZMaMSGl3J3ku7hCqQ9tPF29XzbhcW5
+-UkoFWzcpPJvziFooaj7NDDp1b0_fSXhncZPFF_Vf7WpKQr_Qna1WxrvrD4Qwq_RRh5IluCnXH2mD1tMGFJOM4L965Vfz0wjFWfqlaNoSaZ_ibuvQM6Da5Ff
+DA0G_BRVUFg-pdel3bkOSZdLHVi2jWZXS4FMf8C6R3CYLUMAZV0b04RQUcqXOUkXoXwwu6cO1mRZqrqzCcISZ32qKVQJBAkwaL9EJB04nlycxX9RVrKtMhc0
+fgUnpQfaW32iD6FHnPjjBKgWbQn7MFNt7o1uB64jRx5b839paZlK7WtbWv_sVIpsRBau-pR5BgFR-aeyyN-Jc-n50Y5DK-NKaTdZuNYLJLIJ1twGNU5K9bZe
+jFVcs96Xrpp18UNFCLakRemsjFz8H3qds2p86BpTffwRUbXYPfKrN3ESexlo1IB0PeLtAhk-OeEnOBr9-TLm2H82ieSvZKS5RekAkibU1v9lX5FMY4dUid2m
+kUs6LKgHVFZK8iZp4wj1C0oUSYE3L7Wmd3ZmbZgc7sTVnzOJXgteNKQpAIVKHrdKy2ym0BLcmRbyQnqUijkAccg6p32tz18UYPNdhTMSsdiqGAbrHgZei6Mw
+3tJQxPOylyDFUIPPERxh8n3L__6M1m9wLSgXorkTpbnxhyDOwuBee4t43MtIPo2UEbeQbFHWakBM5Ck22GZTHR_geWdop8Qr-rMWg2dNB2UjTcKlyA7CeHMy
+ufPvXZHX193j2QVvz3kKkVXCqFSTL-ri2n89GMwO9bdbKsiFpIFRbG_5WQW5DjoOPYI_jJLQXmdMOX90yEQzlOZUXX9RKhyPx4H-2XSGPJMxEGkGfidK8yVS
+GU6pbUTl0M0zRDFyevQfxDAbLi4OIMmlHL5SgmkQWiDWkg_JE-tjqQLBRNsCYajEKhgMNEAguQsMEDAmAXIB7-wWT2qBEHn7YQQ3qMg4N7cL4mFgt7nXU4Ly
+1oyBsWFsleiDe-KTcLjlGwkWHvOt3vY3kOjnXWxGqbR0sKROO8aC4ndyH5yxpZ8C9yZM5MdSC0-gKjSaXevJ01JpMEviaYtQxXVQL_ISDQKXOgsnQbFqF3ZJ
+iWd3zclJWLLkhxNhfLb4MyvFXFpIb2c12dVTR8NU7EaKIU-cVSuUbJykG1TPkb3p-eQHwONWcWUm2sTAFVZ-th1qBNUEVidY-Vwt9A26djOReL-Z3f1pCM7d
+PNj2vgFKpauLipLAXGR4LzpPogpxeXkdx_6JaCXmQyn9JhEqb34oPaD6i6yQLy_93WXg9BFZ_I4uLILipk9oJeX3cg-a8O_R3wG-sWKLwidHjusXFf_JREju
+sCthQHAoW1voa8b4DKCKhdp8aPDkFC_MAWJU5LaIb5cwAOnIVYkQPP3YyVzeuT2p0OUrjbtQihLpzYsty6agHNRh2MUE3zQ2zlpsfKW4kw1GXi70pNUGnodz
+v2JC9kG_GmMptWw5-e4niyviA3FwpgPyyIiZGz9qfFi5sEeZ1aAj6JFzxLHsctEsFUtppHA7ZKqssWI1tU1kHeJul8cz4YPsNQf7hy8YIINSro9V3Nez1NfU
+zgBr9Ik8KJyvqAwPk_y6qZVPlDGs2-ip4N0E0xfuN3J2H5UI7Dzz1O68k7hoI5Hvs3V0QEep9l9LVlN3k46t6g112aQ02xNU6e5DCch1GZ8WnAlZyemM6Dxd
+TFFuf0QvwFjQBxtyv-EQr4S-b2tX76FHc-_9pj3BRccrqAs-4GVy41Xe0VqYF_jXIhJinmej5-zKhIPN63BHLWhgUjzH2JK7isvQobPHsVkromLQ6JwHda5A
+m7wSHxMN8w1nFlYbINA0DmbOm-6lqKPyv1_8ruvyFFzbOMvztYjFyA9yfFvY7O4bK3h_rHeB6L49DhdUlotgPf227JvoFkhlvcmRtTw_j02mVBfIo66R5izL
+lQuUKJA67IG7exCB6YuUNaM-hCuOkEz9jmB5CY-yaRJ1RjmFuTIl2GHrAHpxZ5VOlPJbV74e8iDICA42mcGD__LThdNmeJ4pCEuzkfzXejTBx2C-XTc43HJb
+IkDIsI8oBZ_6NtTfHPwG1Vhx8_ZPmHngW2LfKh54nXfPk5T2J0Yi_f6Q2QzKXW1p10rMqlQOQyXrxykCps-x3OpoB-g4tcTr5C_7OKHBk7RmW1mKnSb14280
+AduFuW2O_GOfzXxUmCaaOpHxiga7pt3o8OOdI9HTouTaeREhv9rPvS2FWlPYphh8SXOnawXlujz6VxNl3f1AzUJsC3x2oHg7-QmypaJGSokoZeBoth10z9ng
+vQ5O-SJxVH3nnIISp6Ru6I5XFrB9uQw1HjFkhdMCqkoX-LFIWDCXD9ItnX8hKh2TH7IsbZw7uRWBqYfckuTVq715tOJDIvY24bAkHCLjaexH8M_H0NyYeJhu
+q9zRJkXA-yqod1em0R6xIlL0lgT9GONLIgsv7Lgo0G1EiWobCtNArsl11jwlN9pyjAALLFDyb6YkgGzGb6P1QyaXmL18yvjZnlVIyoOTgqLnTQFfMIXUR-E1
+ik5gt-OxupKqgsSIY1zeJRA9o7GFvLzh_yRYXa4PH1IUKmuPV8cL058kNs3y5MuEJaB2p0Q0Qe5lC0cWo-PPbTyS8D7Z-C5K09iUtrccdHvGXqG0CisJPLGz
+jAWgIJmmeHnZcBzoqw9gftsxD9ihW66w313b8PqiNOZKYTGOW0M-BIJZrrHX-FlxWiXqzOGP9H2AjjMYWhwVL79LRVKcWdEV4DoxyQihiwiK24pWL_nDJ0gW
+XT2BNG_BDon__vW0BJc1Ym9FOs9FT1l1IE-LUkSVxSKZQOjCv1Ah9nnpn_u1NLQGJnqNXQ5nwJhL9Cq2e_J2HwuAfnzUiDRqxyB95B5VM5_yHxfXXdUn5aP1
+8ksjOotRxGcc8NFNgdO2M_N1E0MF1dGEkYydXXbY4bk-lQ5vwY_ZCH1JbskVjd6BOF8rTnuk3tg0V75I1Nnq7OlifGB7p7s6iNDWoYZGViEJ2LFWZgd2cOEp
+wA34faV4G8nS0FdsRnNyr9RR4u2ZXyfYnFP1REJod3Yf4Tvi_SdN9ohvZLoaNHTqyc8HuraodUnBrVCNJFdqb19lgdqC9vcbe2q3wieUAYYQmXf4h3ZL4eQf
+tfGyhF8WpSxskTOwFq5-ujyOhmAvtJyD9bgrkA73Mlau8rloKQA0fjtMGrddFR7vq2ksIZOD27hPGebLcH4xUjLdvNg_DBQHa_zhCDFN3pTRVZlrkhGz51nT
+NFdPVnH8sfgEiXpoSj5Zh4QoG8NaAISOHcIosD8P-rUQQwFSPnBtIAmei5FfT1RU7n0jP_9V1rH3Fgx7-ANV0lMf7XjIREQtq-fjiefIETlm7KXZQWUTscxp
+2f0QLwGpX1mz0W1DfNxug0T1Ofl8YTdC2pBTkV8Wus_Ul8hpspfm_vPdxvNbOWz-3GkIaqIz3Y3AygY7eJSZSdHBEa-00IanV4rPL6bp8k37IyRDWb3qWs-F
+KbFzqhMsUhZp4yFAB1ZeCK5ooyMJynRrUkovkmbGLP8tjzic_MJh4FKRzurqGYPgBT4mA6y7kRAqgWrkO073HbcxP1xOdDfi-FCTkTV8voDeUWPn-A7k4IV6
+_dRPFWvQs82D6-q-QI1C0hoJuR6k-q8HQzncULGjYYUo07kI81X2pblysRxmC9S31Y-N50dpP2u-Fw45jeX9DHO6ujoFvJqhYeNiTfTAJSaorkYYoMR3Lenq
+oM_6jdWW4_mIEd4rxzcysmB3FdpV4FtERQtpQ07sZZa769vBWrtC76bfqPJCu6t1ic0Vx9jnlm9sfX-HpMPzYYDFdCPAJk_C7yAk3QVmSPAax0FHmzNo0qDn
+AciH6T6ZnZOQJUK_TdoTSbZPREbEE8E-VTXsXV5xzHWcaDdgn6_bSxNku9LzgeJsv_bgc56NE9UQ_S4MRy1R72qhQiH3huCt3r6mg3T_K067-NrdQLpXM-2C
+hZyWHkln6veDEU9qwp67AVH4VUKxWtBgJL_bB6MF88lFASfXmJBSBWcefdw1IWxzqSEZ0qltupQ2IPv_MghuPEKJJuLoWbdDqqS7Xhgy2Sv8IsxNEEHS0iWA
+ADWGTTLbO5pRFxH6Q0k-4Vi7e5OWaypy6-xV2suyOls8MLaJ1DurDMcqEQUjxXzcVRGa9v_WoUV75VJkRqgH1DihLNHHQVW3YcdPRdN8m_dQ9OXYv56QfKBE
+-5adK0vA-3WVVGMbm-IQNWjtIJPDOCIT895yBxhq8lE5Tr9nCpedmIW01EhSZdQQGQqoC4HOtrXtbrnNdaKE7x3SCQRoacHyKduaCEdolrUeWw6-_hV5Mk_1
+VdGx4gqJbhfz9AJaSZ7e5DfXF8W34HACTs0P0QlfFKQqxAkRAC_XLEuv0DvJ4-POE-yMClOeZJQYnc6Q6Xt-dEV2ctugCCtcYWlx_0WNLMmhpd7TXEinuSCJ
+YvUGPTl_vvAXmpxrzXKmpousikBEtCbEyXDhygtAKAB_vbFaQ_fJgYEGm36ZHKUbBnG-3TVrzdnfiQtCmMcPO50O4Zuo7P_jPk9kWoFptIj10Zf9nONEOEJk
+ays3Q2GEVCYC_XbX4McmRKxytoNJv8iJTNhwdXXFI_u9qZR3CteSjxx0EZ49nmMsXC_-q4WyrNH9hsVFVg47ckjiutuzaNp10yaIueCabTDbGuhDhM5M9mnx
+FS6xAX1wpJOmPynoaeJzOcFYeqxEze9cpxtnT4Taa5lJB23LpaUQHVsorQF96nrLQrUYToQR72OHxQeITZ4v5uWSbr-5uZSBg9K1R6-uNP0vOigws6kQDK3B
+Rz9awpxm0jeMMlSpzNgJoYZaVDMLKbHKauFOeJHg3n0qrdm4aR182rzzQl43CTB9FpLqPrzpnWAnhmhPm3U1sNnI8KNFISR7diUgVvggZovrmXgSiWb-479S
+4xXEwm59JwtseDP_tWRQgtXV6usoXf2jFDFlzL83mVdAxhlSGSKBJie1gGRPbl87Mgk6_jHuNQtHcugYat8IsQQGpvv5ZVLi9C5IfEK0Dq8cAcGiIu2b_HqY
+XOqqfMftypYzOg2J3NrddnLdUhiuoUAVadbgZiXQZzA_cMaSYAvWERE14R0WNlQIh0B9KaauIVogOg7AQK5gjoCCCWr9yYC7Jxxgghbmj6C240FtJc7O1Ady
+804UTyAzew6CVYJ5kv9VwFaVQEYUBxGAToIoAPBOf-lOlmGKi4bvlBgqrZYu5xImphFollwC9V_wXWV7urz_rbp960YgXtcsgG2TX7oTrS2aZ9ZhN_PV7Ofj
+j7IY0PxUhr8T3c-Tbv27nXaTdc6gDSOAmKxDNh1UgduV3Ztf-iNO3YX-ki9JRfBoeFwumBLFwtK5kZUnJvR5RxmVB8fMzdb1DSLo2AACHWJcloljqrkMBZ2s
+PSjr3xoMdMx1zPMCHGSBy8hC8ptfm-O2QHZ1O5o3B606188AGkm_Y8PtNEJnsGHZE3AmrgTc712K47E9gCU0AItYeIUpqMGpAPA_9W0X6CJqjo3ZdrKxxxZW
+_yG5NdVKf4wLY_gkooPm6_GQ61IjPcUCkUhqTym1mMjAO-rh1fxAGYMcQlIRY2uXSgeFxGUse0RR3SE1XCXZ1PzYPKjZzvekjTaepKyN4Qrdg3ZM6JhiABcb
+KCdu0OgMzPs3jwlIi7oU8HzEX-g_IeBVGo4z9-JesUZuMACuHW3gKXZm2d9KJMzE4BeArcrN9mNHSU8qm1NX_5uGc0XwraQvw8xyVi7Wvj9dfKIP_q-OlFSJ
+WK7y-VeiYdFe3KkmnfAQWciLCGzIKQUzSbu9n9KCW7gBSGsZ-fpHiTfatwLm2_vZ5max-pAF3TLSbNzd9wKcdeGMDWxbYqYLnhrlUU-GI0YdLOOnCWwAgqUE
+ZBCTZY1pJ2hTriX2TeT6tylRvqgNMoC_k-rxXlQlNinEv40KdNFSxrmhcbzRD5zvXcUZQpFqL02CC_t8zLnMkhQrn5UJ7JuqWeD3rHx4LPSg8dmxEZs79uei
+5sk52KJXgbH4k-WW3wYTL603lZCBmJsjSlklbalithyyuNU6ji356T6AGZOgSjERZ5uvrCXa3q4NAH85JWxHdG4hOM06YSbzrlp1AgqVeu10TWo5S2xxQHpp
+DFPdbzVPqutbWtXRDS4kuB1TlTDXbvYWLdeex1ptizK4chCHad4bY5DR3RSMQUKV48l47fuip_2UW8tK_Up671Ky2NRcjRZKxdlzwOQjeP_HtTuij1F4qtc0
+Pl8wsleb9ZtfG_gKUEVuyNNDkVfvk1LhG8Yfo6k2snWQA4jtCvwlPlU7jqE-ito8Ht9N6I-xayfo4sJmw6tdG9NNq753n0CpBrgYdyt2g686xeLquUAReK57
+H-hqtznu1k3xwLkeciCX7fclqzu9cVPEfRH7RZhis_oYp8ycL6G7zg474xmYX0_lg6J3f8Ln1-Y4J48Y4WFp7VBjVpK_VK4nKx9G0LXUSM5N7N5AolBKaNA4
+IQdixG3m2d_zqXtT3hveY3uwPxDXxH9Kc2juJT6yxRNWyrFG_bOn-XgnOQvw8sjVNzY66YUeRhxxgKfIYrxHbp21U6wbsMpGfRxpqAacm1IYBR_o6jaOxVDy
+o0-0OU-Lv63VqiVlVVse3QRi0NwULboXqS216vJLj_yNIMhU2-Gd5PoPn1P4s4SR1IyIxxgidf0TfBvXOjCHoKybsoBxs7PRMPJmOByFniYpHFRzr8wELkwt
+ORhW2y95d9PdsgyiBYTbDyitu0dHhtMgDkxo18h9Pf9n7Ew3Z5XJFLTlqpwZFaMjL7LGGc67jizZai4DcTPeWfLYMV8FwY_ml2MwqS-MDbgaisZHXAlFEq-d
+xbZDU4KNRyIcyuMse1bL_fm70RABPbdjXNqw3twLAJinaYBPsMVqXKOLUNISLqNHAo2S4qKXXXsyuw6NjSmNLAuQnwJkmy6wb76I0GzQg0WQJEZy-9MQ_SG6
+Kmz9kXb5mq5Ayw3sh2NVkyiFPAl0MzX5f59U_PP1L5a6W_e3w2xui0NNWSNHxMMcVZiDPS9h5F_HAn2XC7EY4RbqtAIm-JuZczaA_SVQg6vhonAxUNKxGdej
+GJDR9ylaArurBbxeFLfPW5RENIEbtU7TypJijuX-glEWXWPiVwtZqcTqgesoNdQ-MGnQQ-z7hIOysBKGbeJ3BzKUQooSy6CugzkIMHJzscLTHqDVhY2etB0X
+61oKkusOOAGiwOClBDmbs7IYx8FQCEYX-9hW5snXSTLL_HjIAtT6sVbjuNLAz9wcVs2kAA2R9e3DtsH0cQk0aO86SCWR2JUxSQXPlx2Na9_rMVT0U-KO0dtt
+JR3nCt2nJ398hkGdQu7zjZ7XLcF86TCZ0I5LTQAx1afJmxrhzy9HPulkKGMJ1-5fghaWcrXe6TsZDQf2_jAE5Rx-2CKs3FLKi-Ce6_o7eQdypd8Om84YJ_3j
+oRmjHi9bY5Ae8ZDd5VaY_0ZSEdCxkR3NI36PT6xjLO0xzLsuOBSXRfrUh9vWNzLzDRQAY6jX0kyWK8-VvWRsJ87OY1eIQDYhLWAi4ucTLcJYYKcEzaY2-H4G
+scyDLdY-KojSOIiDQ5NdW5o-A9cdtaZ1Vb-KKig4DWT86jXsV3sXIKx0nx6zDktDnTWJL_Tv4O0GWRN56NP6JdbpqzsHMDfQ3UPUUdqLEBmysqbcvbw5nfxO
+g9CO35-9PU7l1KYN2xgnkdAoYDF0-Jt3zGlL5aC_LDpgmlgHc5Yxz3q_khkDv4m1CxvDa63TDylR8gu3KrtRkwp9AscNyo90DEWZw3TFwvopWQ2hDdYBJ2Uh
+fKt9OEIOyE6MtO075y0IXLCE-s2U55kyjV6J0U4wLUB3hg1gWJY_KBOHJYRnitCiJjNUOQ5amABNputrzkfTA-tgkzFj1JEWLja-8uQa8H3Maq8oOAWPyaLQ
+RWciXF6NAgwCLxdQekiZvwP3CaQ-ps4CIRTRcfJzr6VYQap7n3Xl4U2T0ktInOBhI0M-DG4FLfVZcVaSw1FRcdxUW3oEvx6GfM63R9VWTJoM0xtFk8_c5OLf
+dXu05RmcCj63G8HLm4izh9fmXeR_wWfP-equ4v40ZTgqCl0bdmwZG7nFyUoQC_cd0nCjktIg2XNn2hKNoKk44mH-Px28NlPje7qHVtSVtr3NWLQwHk2n-dMH
+QtfGnPu3cG9TLgK8xxZicyd-xDbH2A6ysjynaXTo8Zlcka9cRW5JgLKmvCG6N5mEWcwyQ3CPr45FpIeTcxgAX74V17hfU2L3qAN4XGBPXBSv2bCSvT2jsPlU
+oZ6RFEKIEm8Gb3JRmT0p33vmlV1jYne0oDVoeBKLNrccx0J2SewtL_wlZ6p5oDyhWluyvjQSMysyuJ6K0TpjvkZ0LaGb41sYYchtSITZNm_csFFFk2s5kIUr
+xa0mTwUgJiKpxukw8NPA7WNFpR3wsh27A6gB3duujiQUGLhkawdfGbPPY-VHsSoJOV8SbI8L43BSTd92VRilC89P4aNW9iURv0U7XRaZbf5BEzlkvgCnnuN4
+6amCdQzSLNlqZkSJTJ188eUmZCs3BKuxVnhb4F7-zH8gviGHmpHz3QSfMmn65G-CN6VrB3zpaPCZ1HIJ-vOwVjnIbajZECy_kuBeFX7mMLiPa6zJp8OfX06u
+bufV5HGWv_bVqo2EXBKZOM69tuNRouNFmmTHqE4SrZDl0sux7gNZjNOoZwu6_C9xNC6QCf8tAj1T0F1vwcyhh3RLezxZA0dt2pB_hGmTNr7zKBxKZRd3GlU3
+aB3xw6mRzLBVXGQR8s-6VhbHMbKkE8lhT9lc_dvbHlWyT5aXbCnbYOi0a8-_KlGpGZKWRLm420aKj-oPvxctKj6vh9mwGTkWn1vtWUd-KsDCo8eIaeDIRJrj
+GI1Ie40SqllLAKJr0EpV5yOcVgQPfT-pLbganXMuu2URazckFWHNoyTvG5h2wUBVEJhXPw6Me05ZziUlJmBsek_OvjGZGZxYixeZMbpiaC_38txfNrVrklJn
+CjeW6LWDM-ySztOkT00H7M6qN9T-AspVrQ76GkI1S56sL0ew9wuGFjcRhIMwIW14NP0VO_kBe-WOzMreCYJo_y7L7yR0vWgdlwOs7tMdW83l00hZBx1yduOv
+6Ij0Xkh0eyWP2VzdIe6t95Bofp0cP8ovw92ylaxx4cS1XFVAwTx4rCADMEwQlmMvkwz9pgl4MkRSvC5csjndlhLdn0Egyl_-MxkWesTfjvn5grhVR7qPF5c1
+6ua6887_kBZm2OhAfiCz8hFnMCZIjgQO01icdYXU8J20L_mYFycTcDJDoUNIDqpNTr2GO7t-XeTKsXZU1hNeLO9hr7k49zv7h8bhekbnqPEGza16SFXAKl2Q
+eMxqQbhXR8UbIoDcu1ZE4ooGJkb7P39-ZQSOjbgV3wgk3mj64zJf9RmcWsXgnvE-Dn5PnsuELMlVaG2ZtCKNkO9eaepXJgvtSiv2zI7KIZtyT8ir2ftIXkW4
+z0BGrDoNjctVyrUL1dCnLNY2_4YNrzG2zupDVtJ3MDlCUtJtNmmE2eeXveCx8MSdPmtUqMcexPRSKoxRlzfnQbNq1HJz9f_oUBSXXqc6Ao8oTx6ltFFBGFjD
+c3aRxYjXkKM47QoTTXgnzY-apvcacSPbdqGUTfPI5nNNteC1jIHcgCQvt18WNu5vcT3WftkZmKeH10nqybxKhDeuD9v50ZQMasYsiinO5EK5av_ydTGQuIwY
+O0BpREH9lfJeKAV7eWvgt9buez5TNjq_wAa0Xk_vkZAUGcuNlSR3-hX1Rhr9sIK58kEQcg4kvjuyLgrTE0HLcLI7kQqR6Wqx1Fxepa9cBfWjKkhHPcRmCTcG
+-wb7NGzjJ-ebbYAjw2OZjJzhQMdJdgSrHlxptbWfutizg3kk4VgD2vrDjg35Zq2vSQtuIUEwRyBC407fMxDYGb79ecqJrUiN7Pdx3Dkr1z4twNYL5xawsIBw
+KQePrfIN2DJbkpgI9U0lpzPwKIG3IJD1jjn6QD39VG27f7L22lNji5fMh1jE7jR2Xy6c51W_xYv98AU-1P2Y47dW70RMkv-3RQLtnLZbk5ex_fawAPUJsB_4
+0XGne5T6wiwvrC2JF_S4-66alss1AV7tmRsLTcm5ob2NyU3Ow2tv1yWwOrC6raZSCxhGlgu6tKH0h3FuzZtfg11tdkMyp0_AWc6odhf2_LydZMi8JPFBTv6U
+RySjENGykrr0kmkHRXW_ZmJCs4ecthnc-BmJBXibKx4jkcneEXVRMwsxdes1U1s6TI2ebZd0YoOPqi21MgGraDr1nZVmrNISxlrrNJxfU-PRNZOscJrqjbxz
+n8CQ0t9QuNZhN7T1ZZ3Y0uYrmKEViDSEGDV0xCzCeGH_61VTEJs532_2QWvYxZ4T4GleXttAxJ6eBIXHaM1AfctrvMDjV5_D6_4kr8sWzt3T6n1_hrPSZMO0
+O7RiD85VIepj1Z1MIf_o-EL2PSmqU0TquO94XOoslZvXzkCFaorQiT1FQ6c95DST6IYF6Kv6RDQOWAzoGPdHpm8JjFV2Mk6c0U3QUb3ysLi470UnNjSTPnmC
+jsOLYbw8Ahhdoy1PQbNwxfX0Bt5AnUn3dN5aAY7Q0prVzid2fC3R2_MLk10g3gZ5WE5oqmenXWyLcKnXdxGORicWTuZTXrChrRiatg80IcRnn_7L_yzK7WI-
+dGTgq9_24ESpbTk40pfsksdAnjJBOEoQ-fQOz1daq00d7iKB7JArG57MajZE30rm-VWOI-INpuvb9kl-ZbbxElQ9hdmfL2nmGe8POhxUurqz4zcnvyzIoLP9
+j4xVl2kpxHYImcxeH_Hz54_gTj6PWPCcVEF0-57BWgdDaxJ54EY1Low77VBAPdxvT2jBNXAMjMg25H4SiYm0Pku5lQbmDcQ91SvjPOV7mT23qf4qMVOmSKz3
+3O9FiQgMbMgyGs-0aqRqZ5ECenfNrpTb0oZcJ7hjUfb1Ck3QCob1LUElGcj6CevCxErBnNDIgdjTuxWNxICeSodAVgSn7IOjrbyRNVijRdWYVyyu6K91jSck
+JcYvE2ARYDanIJXfwUkffZMDJXPM6MOUc0yjE0bnW5iASAueZBlFdZsk-PIcmZ8ZPpuu5LGXqFaAa2AsHlt1P2hWdBsd3xPulObripDic6dT0u7g9KKarCJ-
+ATU0evoPSmYufW9CLF09Ik-Abd7Tneko3OZAmX7XXmp2lRDJRrulMrDIE0aSpFj8RR9jVHVyGe2sH-vB165YDWe86H_Yli9IV9gKr671ijs1UrAJtN1is_tK
+hZx7gMFcSQKREfAueIJgHpEvOmKIgC0WPBnF8AFTrJi7Q9vRBQGwROJ1hwFUoBrGXZL1A1cXN9TrvwJW51KfGHvxLJLGjMx4YIl-t43QAumd5UUXUD3nEF7m
+yIKztqAbErfMeKyz2e_582pr0a24oFgQgQIYvyDZ8x-4sVzmjwqJL4rPd9fmjJKvcWRyRbhsYjXc2Smt7XmtvpGjop9J4WscrgjjlGg7OVecGashwv20F_LD
+FLKva7K8MCi00WYZXx07_0yDxMdByziEORSWYLCrohLbkuBTUVlrkljZrhxt_DES4c8nZfxeM1SwrD6PPlqHSNM9sxdXjoPGV017Xa6UQqpyDDHBo9XMqX2-
+KTPFJF3CB1OAPw0CcyueCRhGP5FhK65L2QVZ57Pe4vkUXJBJw8sIN8Vn19BDDqcQjUYmflnVQj-NE-pJBkwkbarFqPP8mx2s0OChdqnjNgzHvOJxHwXut1kt
+gPVTM-uou5BEm9HyXQZ00IuBU-icmSToFKwHZrUIcyNpdKOKe0roEvefoPiSl0UE5EP1tv-J0Orhing_jCEvrBtndi0UhI8rmoeDtATRi31QDJVkp2NNZ7It
+WVQUQAhVKCVrXz9ZgMshBl35wdAZjKA7NYVBO4j7NO-F9OkVmYqlRTyA7ctc2MvonNEsro56ySes9p4dfWJAla_rUJwFk1xhnH_EAJtaEOPn2wZAUOg8glOV
+OVlcctFaEKVdgXRnaStkfY2Q-tkVGCbbmMfRTC4DDS5WqZHHP-87R0IiKaussB3-mTkUqOm-ShXpbxfci2ToMOcihSZgjhEGYVKXhaQaLVUsqGDPZ8pOGkt3
+-X4dHoPbuVMjsnxpNP0j0_CWoYits439_9C7DEkxyNjA81F51pxomNfH95-GG927X5EOL1v8GGI0BciRs7-AuImQt1HN9OCS432W7Lkxx1_e2zyN1kEP6Gtq
+UckpaaYeTAMfjfYWE4cl_bXA43dkERsxDia9R_2IOBxOAoXVukomVB-jtW3WIQc3qSYsrSqJecoBbRR0WJmcY24j13K9J7xvzAT2Ey_PDW68sNhGd_6oLmiV
+dKNXCBdWS0vvqeHClGfy3WKNuFV42i6oKYN6cMZB78RIFVhGtg-VuhUPUXyoDiPDrLwgGsArANNXsLtesHsbi0m9XX1rpbTSWthS9ugyAm4PjxBvMKcrr4Un
+RVyjLfNDc56fhF3gA5zBytEYL7luV0iWrBAe_SV04oC9gaCF4E02Ms_ssA9y_7YFIWmOVFi3xzSYqANsCcTw8s-20qlFlgSP3nOfub0LT13YlUmRirCQuDpR
+XvrCWDOxzX_WDDxrX1YwYDwuFXMyFnEtGL9vKexqgIrKoUS_SIEOFEY_bdj4-fD1jdu6IGMILByx8wfAQyWfeHa7pnvnrurpCgUnQObA3wkTVxLWTUP9XOAB
+uC_O_jJhFPrFoUM-BF8illR6jb7gSAJf2Ptjmr_Lz1FxA6kEghzoGNEojNxlnHDD2VlMGgYWlymcBRSsMgQnn3CXPLxRRUmGtbq2Oa0txSYtBp7qBw6dhAEh
+gSAeyvxqMAZ2wLI5AZO-fIGIQSTYsUaqpnFn1gYZP3yYWRPZFxzxJ7oL_u8m1L1itQyXvAZj7P0blGPwjwp3mVKHNYerUj1gQsKnX8pX24d_tGl33ZnC3b6q
+uOr0SSzezWU9lu3NsFyjR92DJwcqPz-EtTiLnJcPfygbSk8yjO9zD7lWD6z2_GDpDJ6QWLEA839oqiwU22N9OYRV7FIFwwlfDGd9TkUZ6GfTJ1iSdHTpAsJI
+O2-th7cZp5LKM9gYxqnD5Lih2y9934fs83iSHqcVB__DwBeHf8krgvBC7HliCQLk2FC-vB_tuAqXlUoprqw3EzqJlPqgeRIGUG8y9jibZCtoycBw7Kt1E96W
+bz8aaGLaF-f0rc9-GDGhkrNgI7FpimnLWDFbbxsVF-pZINi8LcRHuwQzzvAFdCNvFFeDiN-AKvsmRXrVq_W9j1vQNSQshNs8k7Otp4itDRmDhpzefo2iWQI1
+q-r_2iGoxWUb4FRbfdkuOJPq_u-W5-Ud0SPx46eFYePjI8_PtV9nsyuOr_cJbSxsh3ZimVsA6A2Nleu5lkXQjlqlORoeaiFYp8-6jebh3DqoFsGTjhMDPv4E
+7-F7IRw2YKdfkXbxLXZX9hEDKHSaaNV1oC6dpN_T4pJvwesZwNipjPJiJSb571w2qw5zNIRMfs6XxlhCSakfZR2jQN8AX4I9K5cXxYWyonn0XZ2jgKR2rUxF
+oPT5F6Ne7npHZwUAnZmldm0Mr0s9PR3od1Df_chQPPA9esXl2XtoS0SGqy76S7D9FpUp0zWg8HMJ0llP-D2dM0CHk3Fx6aJkdm0NCgGa6pGxkrZL_HmQTWs-
+R6B0FPRPedPzbomXrMBDQ9IGGcBXnveBk7emsFzzW7GXgAMNt4etPVxLinHx5CfeTonWVipLsj0U0v1fvqwbtU0HrIncnDch1I2UvUTgrkyabPkNGdX3PE2N
+-UkACgxaAIE-GQzNzXnXaiLxbxwPczh4w6RwBmjkYTuhFxi_tyehi1hmO74atMughw5h9uP6vXCMicy3x68ULLHQ-Dmqbaw37hoSyXC-8sJFWpmxRDGZGqDH
+59Q9wpsFYKFxR0nSYEt3zytykj0N5-Cs8MvOsYZtQZuNIYAyejwl8Estv4CrH8tl8lySBBeddzmjTdjxUgi2mIWRyWyNrSodyLMbv4GIPu1stfn1MH39vbte
+iWOPQQe9Bo_Af7XloOUCjKvdhLOfLglNVHh7D6MX1F3__mBfbCCvDtxoXr7HcH_GdarjQcVU7wvL9zGnzPjLip-sPUGs7bbU1bxFXCnJMV6h0FhEdurv9Wjl
+O4MBsZrZv1NY63CPuwq59CBFLh5fsICKvSYI1TbTud3yHMySnSX4peEPU1--2emWQz6xdFfojmlzOb3G-BrObfbWHPgTktbEBe0x4EBJNd7AHcfVYpSIZWLe
+L948VsEwo7_8cAGpEyBSDO0gSuV_cT9H20Pfb8XTL9WZ9HPKvMvRE43Xo3CLr8tGxPiB2vLFsWm8puujihGPW61xp22h17RPBy9WqWqNHzeXSH9LMg_vB6CX
+fcUGaZB0a3oHvU9jNQXu1dIKhqXiwnbXMGtlEevp6JN8_CNewUss5Rxr3EXx1NJqyMKcEk0O9K8COaKyho4HYJY9VcdNpmhiQfJ3qUvBFAUj1JaCxfnrO02o
+qHYefsrDtdDozMnn-Gt4jpkmhD6aBLKjAd-DxKHtQ7D3M2d1IbW32s7a8vl4Ki-mY51FO67RaMy73bDyJA5Tyyj3EWS7CVhdaH6ZbAifQEu9qGGgvhiGpPms
+PsX9yS9Oa5t-tkaSOfxDz6_nKb4uU_JhJcXAqeHdj6wFMxUppJ2-xDfcg8AKBuU0e-w_QgW4j4YJAtA5Pf0qL7cB_oUh_8JmJJDl_jv3nxzdevduSip8LTcb
+p367Y4fq9Xzf3VcRiqprSwikfPmezNlbU0ZseqK_zQlD5j9prsGle0kkkBH4xs7-wNZ75qk0mvWEcQrgrSF5PcN-7VKM9YzrdUnZrrQa5Kg7fkMGRQkTFSVV
+vErO1q4nZKgZhxb9ibCpiIarcg_YbYK6PzJkReT0uDeECIYakS_HxpH-nxYGkVk_Ez6SGaALUR7Bn8ijjjBu17rcmC2656eFRQQAAmO20pM6OjEZv9cCukAq
+AsOLjVvG88Eej50TZ84JLfsfogJPI36cZjIsNAke6Y9Qvg4xEGqtNIS0DDvn7ejgrEy1yRtmpoVbW0aD6K89JoytFLBHAm95WbSeYWtkQFvOkNjYJeAjbhCI
+M9tuEImd7ukx8CPYkMYsy9PftZajKPTBN-4YjKQZaiv8PZZzv8awbstBlBhxLF4DbmAX5bGqj5oAP84Qwk95HmMTdMJwHfrc6sVFOFC77Dt0viMPheAT2308
+uITgEp1d_dNFn1klxPuoMScw0Ii-xKOPTYhW9X9pILSfUjomoyYst7r-T1gcatYDB9cd_f2-kjYqC760ElDkmyRx8GhMIYlCSjHSduBfIIMlrabDDCK8qmL6
+0x7iNPfRX5cGG7HELxIa_C9d9baQz4HakuGqlqoStyWDkK_Lf7wo8dhwDhozsirgu0bA0cDu0nWjLZlKjE52RQrnn3kRqR_dRvztjpeJqsAelNd0z0CBt6F_
+6gX7ufIj_WO_4tzjCMENXE561n5jiikYWQZ9n7imRQ3C-SNGXz8LucIDxT8jipZc-cmnzZcJL75sySqPz0EHBVFgCVLsl-r54nG_l-UMJtST1zaF-TymyawZ
+Z-KX3b_cP5tEY2ZPeHZOJUMuf_3JGJRqvL80CIK_jaePfix9bC47PmUqfJrHeIjdDZH3rzXDSQU1k55Wy8guyuBbiMg_MDyOFkAlh11tk3_eFjK60cYcWQf5
+NWuUMEWaWaHXr68BgH8I8IbXRN_37VXgWUUyMmADbJ-Sl7MeH7aSxacF22E5sFN3GUPsDpnYaEk2HCMxXDQK6jHCEuBayMORmKOCCCXtiV7-l0_LMhhXCa8a
+fQ5weANZFYu2oc9cfaK2RqkCQyKNRfmN5xuRxdUHoXo0KWaMsaUfZ4o28gQUt8JYFHeDEmsbDrH7ijuXpmElvpXv4BzX_A5u5YbHFXjYp7piiyhYAH9bWcST
+dsBJXjVY0rYjwmo2UZ73P_WBWFiVghHHnOm1Im1xnszlxDPdeMEghNJuBV1j7DKonspjQkopYvs6y5EBWXX-zAJ7CRT3Bty8YtO2bGJ-a3fnUonga-h0nu9g
+vjXCoXnPLItKd3hN1kYEgdhD4HNprwy1V-hjteB1bTejbkQJ5-ZB7Gxkha-acBUouTxK_Nz33X9I_2D0sGOMN73kwGYKWysp3jTfDPg3pZS3o_YKy2wR5jgY
+E06FIhazyC_0aiksG-o8FayU-LcONPCJIhV1MgD4AIhAMx1oUDC1YHn_EEQqylUhv2s4L4oUTDnf9r0AEjVS1Ye1mceh9lnQgIAsyGpsRqH1aiFrIIfBb7TB
+WFv_mjbhYLHoNmQBHk6bBEY0TjoBfx5DpvZ6fmq2Ikti-4prJT4eu5CeEZzyXM1C_XR9t3JnW_5JFjdjdkyGMZQ7b4CYCTxYbd1eEGv7dzzPC-0brgBS8Dft
+CYsa3LO05O9Ym7Dt_iu93g2nL20wVhXqriLzGCmFdnl_ek3JkfubMHtgHftvpkp9Lht1GvDo0aRsKRmf4K53kQ9R1J3B398ik4cGzQrSiDkuNWj4MJEM50t7
+eJBK6ACZAruq_XCvcqXSKSO-f8jDEVN_e_pCIp0owa5C192uv585oP4dP4lipFSJZNmnr5rCbBxOGABEKpmyXQ2-sPcQDTNo0vYP5MKcD2C2Hc5iXrW1FaMq
+zjRa53oz6yeVyCgd-S8ALETGhaJZofo1WOFS5rp7V73R0-1F_XlkOIiCwnPdCXSseQOsTUj_v_rssWGZ6mjOmvlrr0B4pBO1W8hKl39EDiYDyAW7Y7MmPfph
+wNQCUfC5A-1_7LhcQqIwonbbuHG1PywraT-QJcUPyr_9VJKWK7HQzdT0zto1xm-laKW6ZIcqp2AMZpP6kicdQR-3qf87Nd0y7CNg-1cvNrVyv_xcEXNMFf5F
+tI1gqL4r1ILDi49TCLSpUBQs-uOwSbhYELi5i8NUFneVhr28WwTTU7KDSeg9LJps_8Sim8UmljiLxINmJyTT3w_bVmw8d2dzlJBqGOQgXjruqHmzUBaANZUb
+akg0PJD-rNv20kTENnj5e-Vr4kzA2CfBHEgUOt7gXHp86FohaAC1Kluk7ghAxkNF7ex2xFjaqof5LLh9y0nZACALKfuMgjKRx_1D43QfbWTZj6f8NWVwOJGj
+dnSUvk3Wi-W7_JdDHcQUtzERWsW3JM3foTVwCRTvYsltA8e5exF19uBA-3nTj-rwsIIBA4K8Y9igN5PB3_yXnfzi-fKMNrc9VBSbriOXd4csZfUaLLi4mZmu
+cWQnttJcscbAW9FoML2I75z1alnmyAuTL-fRk8mEVIEufrtLp7TqJhrQySvCQyAvjVne5D5YL6nRpVoWeU_JcK50AQI1dQaWd7mDkMjUeyrWH-7vwsTMjGMQ
+RXZoMqwgZnTim8ux67l5ejAsM_aVQdI3-vJ8LMpC8Y4TnXmMxqticnJxu5FoSQ67a87tWeplYLCxCmfRi6Vlav4zOWFuOc-TrDcP4eql5rn1a4OAUsDX6I3K
+A9GgzUM2L_bq-d4K6zapMUCsLSV5VDzKwVQhqG77fI5MTUfiiehHsEAJh8Ev35eAMwLmqOmRLnmeXZA4EjNwM83JzPVzLg7L7upI3w8HdOmQyvK27AONGVdE
+A6hr1QvPnZNqjvGhA0FAappapEnN9eO2LRHIu6oa2dP7AwigtlsxNiCMmrw81GA3HBV24cdZ9fZMnrA3d3fT7fmul_eVGCCkJOr89SmXOzHLEODl_1W79v6X
+VVRqXhKqFkL_zdBe-RHDbKhZKY1gDZ1Wdr2TK5MKHM37AscXep1PQO1fOYPlT6FsSemJ4821mpeQIC3SnzLrn7CapuGocFg4RmsjkKyGzapwNKv1qbedI0Xo
+S1RpL94jvQAKFFxqpHXY3qzCMb-AtoCapQ3C2sWgrs-j4QwIg125MrKgTqmH6ad4DFHgoHnqylJfiJW-z1rp0VIjFOvm-pTvkxK_yrln3TvHRNfDZMIM7TJj
+lwSuHCfC1OA2vY2KsEom1KOmM4RXYGYTRvGHuqkrhUMiTIm0eReqv0l9zVdqUOrPSKZK7wygEv1kxr8hoXwakktxO6n80tFTWds9IDxpDnljLiKnghOWviUQ
+4o6w4k4HxiXN0Xpw6dm8C_gnYr-QVzmm6SDWdMbhMg0So2FAAZ7JV4CIyQ0UDb9iQ_6ffXEHMgHsoirT2DSDd7AABT-jHsxcs7b1QnR5FplRprWZF7wa3f77
+HC2bQ_Z0HX_OmRLy_AaGzuWVvg7aTuR9teje96vb5YukYJ5cx4ejQv-nIyDCuiMKBZLQKhM3PzWTZ7IM3FgKYDxX3S28kX4ZN6ju4nktwoEo8NGgwr-IvgAJ
+EvZXwCQL309-4fj5IMHCtJ0lz08DCux4qOhUyaLKZ_bcRPl1jthheFHW-sWzgHBTKNCzt7WQrZh3GAEjL6lucAOv3gutlPMhyAyXIfMkgQGA8mzozxSCz2Eq
+Mf1_bvktaEMw9o2x9zmEcpGDHEfwGv4kpcobb6ZRncnpsrS11INx3JW2MpcTqO--60TmtrkoVCWDQtx7_UN1OS7fAZmz4dkFgM8ZILBXnpbpjYjL16tTWkxm
+Es-GpWdedMieLP10kAokT2pbLN3xIObL5vK3eHEzIOxZSDD5lJIoLxMXFYRoQNGRqN5qNGQX8JMH-2GPHJh-pZ_Y8kLSaw3CsDeRqbnOlv0DN6rVquRHsG3y
+BlBi7RJFKwaOCzHh7V8gyKQiS848HzCcKR1rTgTsV_GlPkYFArxjFWwhpCPiq8bHibNxq7cHaDI74nDC8b7WmQKE_v1E3J0ZlOiYIL3FWM_mP_wZv8N__anU
+BSUAe_vpG_WjCcRY526xzNK7HDvOTn7B03mnCQSEDPWhyj3lu0ySzkC8JVzJNZGUbaApWeLb46zkrL9zNhtnVv7re7XS88-Im5wrRtbMiiuuv3GFk1V7wKgl
+o9sCbZ_v56icMYB7FfbJp_cI1qbI75wREXGb09-MVBurd9HLMbbJhTh3uCP4k5gZTcHwNmzN2-qRrTWDsPifvQEYpATuijbgxa7nXBf_Izu_UUW6nTMpCyoT
+e-HHGSSiAZjask9V2asGGr6TlhdA5aPdUEFexBoix3B6cy1ZZ_E_BeQ6HRO5nfs_ZiHH3bXCE1HW4Z7b4GBmxpOVjlkSTS8aLOg-Se_fUKqYdHpVtZtvBm_L
+-znD4gzY86dSAymoLeytTN3KS0zevWu2hAZC7Egam60P-PZ_0LOFDCsn_BA9sIK78su7FEqnXBnhOKVqTZjASdiPsz7nh_cpoPwU_7KH6PW0WYvHgNoxpp7b
+_aFsNdT9ZJgOr7FmPSY96cDz06QuyK_9JaHdq3jhMpYys7F18siv-IPSAGtJLuWeEcXFEfMwf9AFSYBzrZvc6aeeygOKN2wjWbDkQLwwWhk4EGbdNxomATxL
+j8x2AmxUA8qr4wEJCL5t_9defBKhUP5NOUCb8hXo9SJnju7Hr_HR_6SyyvwzG7Ty_rDQmh3zpZU5GPhHSmu7yKd8Qi0_eyXdxhWyK6lcuk87jqIcPvelj6cL
+BL4kw_MTtKcVpsO-IZjZ7pyIPc85WVTsEcpISNHSL5dilaPaTPTYFTiNQMy2E6LledSrApsVfWg9pyorO45ESXSYOptbDjqlqVKaJGVCId4eL9sIMcrDz5_d
+fcmpjXfMenQ6uB39leEsao_D5jiFCdmOOLtgHXwF06m47Jg7Au32xXPTBCgS5KzMWMqAQbSYY37BOW5_85pLWKxZ8JB_DqN95ozL4Kn7p25q0fj7_n4fkE3v
+V8-ZZXMb0JtR1WjfHwtbtGgznUP8VbCG0A8_FTBL0Wfef2Ztj1rZRt0B-zWNyVAGejEMfNyhXpC6zdTZV_yCpfY0Z5zSfaZRuA9Q0M7VevenjLI7nmxZhIWa
+D1N2d07AnYLBDh12O7i9X7axNRrObbfu0wgKwtHpQTcHFiXRkXZaZn9hvWHKKd80jCdXtVuWqgOIZA1u-0MnMFc60HEUFM_K9mBC-ZyLcCTQGbumj5zq-hwx
+8nCKYsaSoPX5dTKXupWR9N_7DJGoL6HPn8Z82D8AkO8PN4WuIdXbaubFfgPLWDkoXkJuSGnu1sHVBZ8MqM6andNLPWKMgCUyJziKPIitp6TdpyGtSZBdfLQY
+spkNPIYFRVD0bcfqcEEVLZ31boMSJE78fjfwE8rIs27w8ad1DAlyGxFk-dTFXf2vvdWVOI1j0ZLKoEl0lsFaXKr7qx0oMKKo1m9n6Dkv0t1K7C3NTxwZN8ah
+9ftrngHk833zUBhwvFUy-dgnBHQ98AbCKmsDyZowhLxwyf3Pv3ck5yD-fHAyiNmFopeFWr4ZpS-pitgskIzetFP0VBzpUibPrkod2ng5jbIJWEZaEp6Huvzc
+xX2R91oUjYUhnYQmyJUISwJJnZf477zkqOPbw373cBkzI73K2WrcMPKgTDs5sTHAgSymxqhJGN0Mvic2HMT1PDilmvZtU3_IKuunm7xqpp4tH5jCKAe_MFvn
+fQfobYbZaA4G3kiVr0C6jraTuyogShuyHiwuSuDJnSWwiEel3Qdc7gl6ggapkY4XkEkz2MW0it3OaKqCWWOB5drIZK2368ZWddVGpn2CJJHgKA_keS2J_1Mq
+hWAMYEcTGaKBn9sjIJNYGIP0DBsFNcHWvPp0BhwCgMy-NUn3XglgrwMuCY5pi48S2XUMZMDfs3BGZQ5nXaVg5dqqzF2HrZxmxMxV9Nz9qoYqc5ppgS_Cnfkb
+r_h34GPVrRaz9xDQgHPKJoGKtAuNcef7JxJZgC_akp5s4JSObYwu52nOrXTsgb7e531k0Hpw41SzosUWOEVV8nC5tAkICZ24P_kpD1Fk_D5zlUjEI8aQzAdF
+y4Y9vqJbaUMckpvIKge0Svsz0hyyYUP0yD4PX0D8qf_GORCIY45DriUx_eM8Pow-DSWNQDf9-ONpmqff-dJyJSvVQdh_RtlB8vrZkAR77x08H73ewyBBtBxO
+QQdsVKZCj9SVqfT8M446e-oD1Z5s3pbIpAyfseJsS7DuE0mefoOnfqmYHnXogYou27Ps92xSuqf3_ngAMJcs9PAwyDgkopvGUN3ylkQm-0PJmQVV5DHdo3G6
+i4gPOF-4r3Eg-MdRd3Y_j2ZW5-Htd-lwlexlgiCTRa3ZeLv-9eBZ0YnX0rJeQEeGxiFBMZ10xpRRjkiRhEngmj6-ROKO3hdkFRp_64zruLgWRHJzfrqlviQL
+aRYSJqVKVJ2onNhlMELL_vjRqSpSkBy_FcenTjrA5ZFpAwYcfBzKgd37Qytc9fHGXEXzmB74P5erss_EU-lm5AN3k-5pE18qUxE-sfwfmcvw35iP8sn3dAPt
+H5g7HOVBXyuirGy7xDpSDhy-8ZKl6rPzWMTc75LwLxO__TIBL9bEupHAP53dWhK5d_85LjVWjH1cHB4JhYYc0GEQhas45ViGeORCm89HbVZdfWUuY6gBlu3q
+-UOmwCT4mEdLoMqZNuNSHOsA3tne7m3JoNs8VjjGvw5WNCr2KVFc3I2zk7oVPZS9ugFHQ4v4-ypaP6-UXGX1qaievb-ZTIb95bp01z83xEn1Vueh4it4xRzo
+awtDwIsDf0LuwpDT_zIXC5OkT9lXH5XPWIPmtnZyQR1JOUEQGLqYsukcPzUN4FRihUAoC6sXNPRRtOGkffju2WzPjQwuAx3fqnE9eufDQOxRERB9Qq9JArAu
+cJGffDa06zA_NQhi0zZU_EZm7NLUNIJCFWTyjceNhksax0RuzXtPWon116amAoWOF6zBEfNasUIoh9ryqxC7xex5VBqEs1a6uEcu_mTIwpoXdM1pclBvm0Xm
+dzlfrTsbvRdFPsoHUEWuxOiHmuJ5N-SQasOVBd79OpxQ3nQoyZoXlBVKd8I6v4HZq9_fFDIRaC4z2DXylBx8v0faoKnxdPWuURlkLL5l0a6ljK3Eet86HHjS
+Qwkad27SZZ4V4L6zQibKOYKg6DPVdaK7D1Fn90ZCzujiMImD1_c4pciVFydibRpiKxSqhp_6v7FHxsIbHkDiXkWKw-kiIYd7qX4GHeAtH7IYoW8NcpW7HPW-
+gCX2W-HM6lCQRGZG3-3pUyLfbkzs7nebNLPXeBX5SyQU_CwU0XdxJ7HdrtuGoha_582duEHND2ROLEz1_isiL_9V5lklMLPMC5w-zoUHxdZsIkQ1uYTAkIVB
+fGDsxVUt75QpGOr58ZCpLbBJzhKJVVjRqJ5fCnO2mtdtAteylwdISEW3c-pW3vrer_Jy0dZ0HeRgtfsyB4dBD3uv3P_0q7Zae_VWuMGO6XhL1o4LHwb6zs_b
+da9L0MhKOnMtO4SC_Ja4w8R8iNZHUxW6IPHgjFZD0y4QvTG5GPzeYt6r7zKvEr7hGohkNaRrXyQhrLdgGdSC6j-KtFHC4SHlJ9WVFfsfySWTvlH0EyZJfZy5
+vq6kMGSeejYkrxXnok3_j0YUYApHL9prrYBipMsxuNiHz8EADF-FWmCcWpmfNCqS2Uokea2XdBiA8gXWaidNbzpMXyrrT21jQMVl_jsjEsATkW5luFzElv4V
+0cS1617qSVpaKYSPpajCuWCTjD5AROqegSbsn0dhF3T2b6rJt826JmkA9fOumeLIRury_xlZ2y1X4jsAH5in4Wiuhdsr9Kda0cfrBltyYmXkNHC1KtTHuWDB
+8Cw_MQX4QA0sinsdd7v6S8VLBlbmXJehs0e5G0hr2b8GPNH_rwLIwYUOyxKt03YoR-HM2cvsHfcGnoK9d9uceWdPEdW8Iy0gBxPNSQAE_dMn_ig5NATRvCCa
+3QLMbkNmkIF9pg_v_IGvjpXzGoOa992HL-Cwh_H3pQHurOf3Q7VUVKzqqIVP3JzHNY3UUjyeK4UIAMiOmuHO1oYr4IY_uEiU84R6XJmyc2GTAnvwYjxLhoEI
+wabAmpI_XeM76ED0uZewGKMlIj3WzUFJl2CdlSGArctTuiqGA111By4Rv_iQ3PEmiKXl_gAnDgNKLIap4x2cpctpaHVD6opA7kvciZC95XpLxakXR-7fL5tl
+-OIPAO_xLBCXz6oijqE9xjIiHfY_i5xXaFh9yfGw2-nnIFqrsPtcu_WGwsNfjjpAqdjjvM5xrzCFsNmbnJBvUdADKk3u0Szjpy_sviNXTuqT0rUUAhevCmO2
+uVtqQVSD-PRJj0LkOhJEk9XhVi23ndB6CQyLURHfO5tcuZp0LPBW0gbssAtNwyPyEOLQGUVwLMOcbI-fpIx5k9mCo0lJLcS-21xZGYACrdGX6UGUadesXjjf
+_m7VVi6tckcwRAqNAOueKZBtQ6JM3AGDPllZLgMYIuULItOoSm7NoZz1IXNPAbQnPudrEtK7A2bTDXxa295IaV_whoR-aapnU_6sfWi_0v2HpFSbn1BhlDRu
+5adAA2p3uT8ovwfPtUkKpIu4gH6_Dlnv-ty8bZ9oWd_nTSjlrSxu1lkWS18D92hejTD9U1xNHQDVQUWdNVrknDD2DOhqYz6rS-KRphsFFqBIu73Fr4NgSDcY
+eyq7aVXwLLJcc9PPOIunjR-jaH5tGzySwm2I_2jAxNWcCdVLlupLywS11bzafSXTGLOzWgCwUqOE4gw6EuXDOLF4ewZaQ-nSR5yWoNZYYapfLckX859DXQSp
+t1MLzahv7_ky9oWywYnLMTnm1WKW9Li3L93TE7sVIxovzHDJZ4XKS8KYZ7dPKMPHb7iXvA_GpdlX7mU0vJL4xT8xeguXCP3L6ZHA3DhrxlEDRf__ZDgwZXb1
+7LyauXQWELsoBJzjdP0cweYqWGodBtu-ACnbEitlPwkcydcd2Zmc80xXx9tRae91DIPD-O8H25fto0bR2PNUKiakVCBCjuqI-MLBPcMi75rtwohNACCvFEA5
+Euz7KVqIaV3JeIEhjw3J666yA2Hid78-3Wj7Is1YHBYwzUbr5MrvQrU6r-gEBYJzU2ARnR_-vH1bX-rM0aLlRrm8U67NpAZjAaG0dhhGWPMr3VIpw-FcpyJ-
+7rSvCFY_7okTHtbJ1OELrik7sTdsEDGWrCpRBr2jqbM5BuD-t3u2WmgGGeRRXWjXAH8ZxZo5cmRePX2MVK37NBeuAIbfI8GyR86j0VdWU-YDGHMsWbeNkKwz
+bsMwNiO4Y9s-gj7xYfHOEAbk3LCUBWujHwMNgy4BTo6Lsa8GhkfyleHIw7LkbY_SiadsP2etgTM0ENKRwzVbZBgJ3b1I0o9366aA1LfkaDuOLOKdwCP13pR8
+mwehbUti_zZI-NfpMAPmTci5yuMTf0O4HGuVjIcW1ZdilkCDSUis7b15hFww7Q1Y62Z5xTyVzRHPDuzlzP35aC8XjL4UjBgKlHI05twrIU63M0qyoWKNylp7
+j8s4rBc26FX12lFUQcJAEaI6mDr96AJDxuow8fuM_cFwG4kO5dd761PRLk2ZsJNbfFonhOr9Mg5rUQ7h6qhsqQcHxYCbH0MPKRiLPFsHc4NkT6JazzvWr-w3
+azBItvpZcLGqaESF2qSHWXtxtTYJUTx8xrzlk5kbNSfurq39uj-OSkvDe2Z2sdY3FmntZtv0p4ZNfFBlZA3y4myKkTFkbY7Cadq1Oc3YezYgKjdaZXoMPtOx
+FqvPy26g-X7WVpQqDKgIe6-RwpI-VePLf_QwdcpKWxv11QnuJEBIFy3YOc-rpnehoyn6EP877gcTrABHfnR_6VDsG_JvugHsS9xuAN85spjr-UByJVOZRBcJ
+uObAKi1e8kh09U2QSJmEHKpXvZxaYE_wdCj2Lqzkh3R5ZQcACv7wuyM_GKVNeHInT_yBnszZR3nSf-pZPd_hSGIGiF5N4aJlCMfgyB6W099aVH0iotmbFzKW
+cwmB13Bq3QSEeBwV-1cSDO_JMS_L9WqfisaI6HBRMFSxS2TMk_qY20p8EPIBYo8ePJOMWxDH1D5hysMWZCQEGuhYlVzkIM_lAAjIWMt8B15yzuWV86e1un8t
+0BEEYSHoNSArZcMvuM6QHQUGh9TPpoXTCGPQzkeSznBwa_LZxXMG7o0en3Ghq6Wb1aH5tUnGf6K4vjavqyZZpqKzQDyVVQseJPK2hfqh7j4_eRthTYaMIXAP
+RYXCFYpWnwf7TSEZOP4_YePUcyh66sH6GcTO8vt_Vbo5GmQpJwabbPmn25FAA7hPjUSGPBLMamP7FcOvJ1Gk6oFPK_QqHifrH3OtEphTnZ8v78COJDkJxFHV
+2SKlTMME_ZgOmFo_NN-40CO0dGUMpKxSTiIrm30Ib6BlDDkrLEm9eBSz_lLsV1ajsWl2-jav1xcBp3-QYS2d7FrkqD4OVVNcugm298XyjR5vTru_pzV4kJGO
+vES3z4vNCZDSoT4fs_Lc1064N5DtNSiwr_x6sEBK0wDcmU2SHd4U7O-rejHRq74bsFEbI91biF0QZ1xHtsm9y9A6Kghifo9b7o3TrvhaQiJnrhxOyUv98dPz
+jpyFC4QH7cZ2dRypIICjiwfxzcaz7xyZlDjeMcBneviCr5CE6s2uwoA9qmbJjp5acu_kkYpZbpCOz7meHk68bGru1dRjCg2Zn9-yLJO4yLKYYYEhHKvbtpFR
+nuWp5L25riUDvf517_MP0yUaUWtvOeZgYLxYZdOxMUMppMRdfy1TbjKBEsoQaS-_Dg7gQGmuzfi2C9fgDo4fKtcXlK0K_ITXFd6L-9Vpcrd7UilWq2-x3KoG
+XDD1aufX52Jb3zsRhMMOv8aJAy8xkhwE9uE75jurNrT08dwTDoNM8BvnrLtY_jfE0mqwHPXTnla7SF8xsWumGmZ2HwfiVkrChnZ6AFkaLCN_aL9qfXfTPSWz
+OBsmYioR-4Rr6H_w0feQkdpE1QSb2lsnrbG7hy88r9H_ysaZbD7Ra2KL40OHvg5oHqFCh3-7Q7gcQtFuDg9DVYrJT3n-4LUpZkkJb2osIqMEplhKjCpBtF1D
+-dskr0lPZJlIrZ52zA35A-NW9swNHVe4QCXnBcxTSNMzatHf2VKPsZidlgWG9ZsuXhNfe-cpGytwi70ROQC9seNtwV6yGmMyDZbrB5iMs9FseV5xRQSU7t2i
+NceNRHmV22CflG7Ix-0bgh3kceLUxE4zXW5N_EVqu1xG_OGfCiaMjRn9gR0VrLG36zTOXrjaHgN6rR7-JVezznIc0NhyK-SLCkZ0p0f0QZGRYybWCHi-KuxN
+lw6hNJ3H09iiwGHJ9ZKxZ7I0CiUedbapZUsSsM8sWSOtewLK9-ZZipjPjmiym-gQr502PlNFAUsovFiLWGn-WHOKO912d6YTBkHqPPz89Hlg77VCKRG94REa
+qTFfDzWGcwvPAivhWQLsN5lp3VZJBrXseqUMgZbCBSTN-Un94jS9UZUfj2OHtVNAu7qUY-63Am15x8buOQbQlmu92_PWP5aBXH2WYidmEVxX9AB_WWMNYKYt
+CPg0ehsoGG--47tCZq4x3DKiClTj5rVpnLRMm3r1bHvvN2K5gsb7X545n8-bzXk2jO0sUllKJBrPlcGB_rVBOAGDT2iWKfzHrQVvqY8sLDGwKTwJ684prCJY
+fvndGj71DyGBo8YGjiJLpyJtfp4qSn8pGmojfaBcT4F4DLXs-bdq0CAqfSy9nS609VN2-B40qCnZcqeBZgg1GlYGG6rgxlEnG6AXCvkhxX48OTMymt3TEKUr
+hXnva3izcI4jx6yMGnT-HvfVx0scVv64tsHgtKuuAOhIV-uZIczAXiFDq9BrEBDYz5FiFNE-mnQj09TTiKTEvML4yPFksRVJnXwWr2JXaBch_vBFII22ZV62
+Hm6z9ZwjNRjcd2abVpFJROOiBT0eyvjC9hQg8TwAfHvnx620NCZ5Cq9vJFStyz0QMjQfU6WDw0bN-LyS10423OMB4F3txR_KKr5_gx_t13eHUjaonOB88UCk
+4oU-pMx4xj6IFdrIzbYuWgHQSq9b3tigQYLNH715U-CZxRQuZnrIPm8smOl8e-rz0TN-WqE7fCEIoNKRXgtR6nPebIUqkJihUyzKh_abHmDQlD4MmbKWGedB
+R3bob8LlV5wnr6pnGFxy5lPQ7gSl5sOTcjgo1wBeXhZPD3fiI7W4XQSEPXVMyvmEvkdKV82AkeBFso5B_q91Li66hO3tGPj-WpWZG6clFbulgbakHv4Lkbef
+qkFdockk_-Oa7_jBvvvmZB2GQ9PzD3b21S7PFja2ISVn4s9t_6l_s0pqX7FZEvtKEyCCIxRphaAcAGN5gkfl3Ou9uxSIwV1s69MEK3MNuhNKYdwGWFTBPdYG
+4q6FmBBtYwgYFXARj0OUyDWfDCX4lomydSQ993qT4jCW1rBKTe1GFeWUMfOkDE5UwwdqtUZuv2outOdOMX04CFPoQCEUBBk-ikvBwU9RzlpCZYEUEEBlUCo4
+0YJP4K9V5Y2VeKjMnlTRdmK5UUYG0JKcp1yB1ML4NZJG5AeGAdFAPVP0pQb1NSBTBTK4eLauAHP4GcSgtLbg0xWgufrpRfMUYbWskQ1p8zYL_SROgo1RFUZg
+T-vx2OMAIvLfqeOvrXHmhnG_tQUXayzcB4SJkkHSJqo4guNSQberG5o_rXQ2MsLvN0swV6MkIqiuNoaZfVe1-AKYZHEj2WLAQyWUVYn8Opc0Lnfz2efDARRd
+_ua-stXDpnBvQBHL_GElz5gbQpzGj0cAoVpE5ANCfW4XvgHNqZ6qcxxpMQ4dwIu8RhKePo2wZNRDLxyWR5UAZVzyhD9rtv547WvpNz7wANUvjREuR-33RwGZ
+svXc-p_UvK0hq3ltIMeJd96SkEhvWqBK95SLO2gW2yWZ7oWquMK1GcNGepqHvrxrRngd3q54pul4ToURmBabOHRQy_SzHfF-SgZ0mbcVzNyXxXN8Ayx64hdq
+e-YmR5kSj38jmqLwts4F4iK2qt4zm-WyFI1oFwCYtgi6aUUvS28ILk3fiH-5VIuSd8wPgq2e7hLdwlatd2BMBJ9v8KaCMB-faRS5rC-fDQzfakIt0uvfoimP
+LqOHUNQerqmaTACsFpPdqzC0OF1CV8TWfuUjPRbRHHl7Hb0__Uh8hdmiZi26bYJjRsaw2khImdm9Yjrh-V0JplnTW3aI3RRVuvg-jk-iNH8hYE1XvbGjHDcD
+FsTtDaBrotCA3XzOPHqbyndRNs9hrqAW9AVs_YDhjHlo_zbX4McethKdooPfrs1HEuXfnHHmUwuQhNRBWiIqDccAEYJqA9OWu9ux-q-SXuzuTYuKL62FjhNB
+IxJzySVy2vLDjfT904Fd09fvwQQ3PNOzFS6q0z56pBjw6P_C-GEPmR0Yeqgh0o8Fptf8TF2Gdkp5VI12xn9qsEmRrQ6t6YfKty-DTvvsVXTTycoUgNEqr0PS
+ErjMff0JqChV1ij39YeBiR0ef1d17crHhlp9tbasz-cbWszTyuFOlNY8kiRODqDe_9eOmTcuLSfXXfqpN73tlr_kilYZ3R3G_ZXg9fFehcVSt2SzBtSAQ87c
+z1o2azJOyteydhKpIdfjAQRKcLY9UWUAJkLyEUL_DghL7bV39jJ2gixU6Y7xHanBBKyf9kAc7TXQwDmu8HxmL-x_S32ewsbejVGxhWD9EJwh49op-T9cvFSR
+6Sz5upQM2YcXZjolijRm86i_sYs6NoBW5PbWCjLa0qjSK17LX8tNA9SH3iHcPUlF2a21DEvcDyC1DMa8Xv6l9tM8BTzvaudkprBSjS0h7giDf6CE-hyzVrmc
+sRvH8Zlf7xx4RK2oC742MILNUcCYxGkYg0mEoGYM4pkkiZZ7kHTuwJrm_gZTmwhATy1Dl8NLO4N3lUw57BOYl7wvOZCFChcFEidT09XC2x7ejkOZIPd_ujWb
+AATUiTLiRvRcO_S-7GMPCsqK0TnwffvGMWe7zZKcpIlfU1Y9nd418ISGT_DFeGpSf4kREJKCqH8GcGkuEtJTFIgEki2FTfBqmLFvvR07qFLeVaq6LXEIT1Js
+BSQtNvJ1Dd6I9YOZUFYx2ypmPnG44PBsNznF5F3eG5gdoO9-LG1TbZFjNW5Cv-VahU7F5jdNU6zS184GogM75PBzdTJSsoXF88J3Oj9zrTq6Z5NbgPO0aHeG
+vePzh7HQoCPQQ_fuxCZAW21EgZ6ERJZxgroDSaq1ZqeXX7vTgPmRb4oQ1btVzD9ZFmaqhzNgHB8hXEFn-ltLReqs1mxuJ2j8S1hLbSMTC0Rbr3CmCsz5po6E
+Rjb89YfKKB66Q6xbLLon62q8yVhW9Rwbku0WdNvJ29lMFgPUuVdZlvKEmTaRFT61cvMb2gGW6fOtVYjDOTy6xgx32agQ9BN-EatQvWdjwC_HGfzObfu4qgS4
+tkx_OyL711s0ckR3CVu3H1h6hmccVLI9ktNT_JeegpywArTwZdJNKbDH8L4HiqTFwQAMQIo8m6xcla4A-SJck4ittTaCNbDdJSK9qk8Xe45HgdeiQMivSS5X
+eM6137EJGckEfl2tI0Y7rmARURc1pjsd3bCPXU1Y5Cg9O-K6b8lfp3mQIcyNvUVl5KkRYzIT9KOqVFaeSu3-bdlZOKrMm5KueFuggBQRiosVeBXdAgjDMxQL
+S5UC4JJ_K3HJCk-I-lGl2osTaNN47pcsiu8F7OTqlp99qkTnc5Gz-sh98mRJDtn2GusoKVlIyWL3uYqpjifj-MDVy8A927pwrhBDrCvSV5qV03l4LqeM6f29
+OKv4rGl6uOJz8gpTXdo_-5hDGmocRdJAKt4QxvufqzDtWWQdDG48ibtgNTzjqy-5ivfUw5ENifXrV5-OTn93ZQenURDK6UdO5YVfJfsFTBRKFCwcQ0V8eWFK
+a29rJ-PXRC4DQm1JCnU4hhA37LLdRDwod0lxH9f-tA1OyTdYsjMya8RrKVXIkhXozAnbc9RNGB-pA7aE8gx-agFHZgbmKZbduh_8pErAaaAjySq-EoOxX9qd
+t_uCDcUEBrlIrEh9TFNdp3k3LXbpmQMa-jGfQr7ikOAztqXCcD7iFUHF1zPyWBOTHB3kgsIc3d4Cg8xf58_vzg3K-fWHYa-auesfr3dZqNw2oMT3y8Gl5xFV
+QCvAJw1n_uUW2ttUo4fdM2fQ0LcKSCsrZgNnfF1k2dybi-yveDQH3vNPqqIhNUjcWNRjLJtQ6FOm2GdolLlotIzqfxyzlCYr8mUANGUO1tdogKFuXv3Bg-Uh
+V6chIVEDXTX0_n0mjth8KW8a6_IcRigBTajEs0mSUFgzqRCDFcWWH5bFnCxVjKwete-200AHV-yxrbtY8To97Zoh0FW4IBfk1vIrqcgkyz5z4WwyuVlKl6cN
+uAZ6IxMA5nBui-dSq5PasgEG7lI6XFSwe5tR1nTi0YYEXwiWcv-T72D9ZXofRDJdB-ciydo1GHARDW6AVgDBjKq1qp6b30RfLDdt0Lh8iigZzEOD4MEi5sh4
+OxTf6lmsz3pPQ07N4jfdcu8OmNU_wpl_q-nPY7k8Tf5B2sJseL_Dou998bu7Ex0Y3sWBBtfXbpGQ9Y2RMQO0rwmFUl5PjRnE0Im6U6ojm3TRrxX5ZfsR7lpo
+NVuceyeo-bIBGCgpTyVSMqjM9mYNofyojNySJzEeZWx_0iLPnnM2IIFM-lEnWeKVsx85bGsSuK3dKRKOhHxHDnUOHzTYQ-TB73IU0vpAYFWY29CfCDlul9Jz
+Em1UXeY4A4h0u6Iup6yf_dsOclF-wv1YGMppBjpRdX9YkVoCv1QaEdC8Si6O398yyQsZOfSPg2qDCjusUDrhwKjNgXYoqdQ-MaWgAktNnZj-m4h6dU9IUA5c
+qIzu04BiR0rZKvAgIQ62vWyInN-i-_aJ611KkUmIDn5fwOZoit-weBeLtYiJuTUUq8IGsrAZSqHrEd_rWa4tHEM3YPxQdsc_n7YCd8XSsBeDQly2FhzxyCVx
+lty_AR0PUlLPoLutPlBQmQuID1KqoukTmWzSOwqbHoVbEkXa9uV5ZrsR7LtoxxuidSXNbFTgprc5fExLazRX1UlBK2RzA41PxxSZKfoOhWbPFtyxbB-Nvqod
+xrHx4RffehCz85hEXElQfl-SfNquiRiwlMA1DjnMCkT4SuFtcBIYgNpxdSCTJ6iQsyaiqKy65Nrt2QCYeWdZJDp9T3vUYFPt44QPrLpX0QR6RMTEXp8BDP47
+VZPliDj1Iov_0l68KhR0XKXRSZpkN94WvD5Hjpx0FBkyaxU0p69S9d-qfiiqz2WgcV_e56IOHTEqx5QkkdCLccQIzxaRMcFilBqFF-pDUIi7eEAjTUbfjIA9
+q0VIcWKQ3n2M5aj4x4Uyf-MMYBFSxXvMEO7VIFCtGYnayQ7NdxFAH9pdv1xUtp6Ma8WnWymprKjGCAgdjhu6G3CyJ7r3ep4gYQdZXGEE5r8qncq4F3oqxoFV
+0PKpN0l2WV8P-IWOpr6gcPxtLvueFRaSdx02QIOhDva7-AGs7Xg5sx_FwZJCrtIzKp1J6lPRimO53N8MQWVS5Z3fGPUFH_EllUbXCEV79OjYTziZCzm5N-tm
+A6tBxbFnSZqNJAhGAzrY9UztW-WPdihegBtmYkjXrXTXPx6NQme3Ux7iYDs2InqL3TTRJKZqF3mRwzfYsWSEKmPlTs9FGP2hUHfs-dqJ4QTiUmyln7231fGC
+kJNlcLHG5h6Vam4jt4a4aFfFkuumLC5F9a8nMw_2CE5LP2h5FQoS_sDK589LSDzlGam3kyYGe_5qrPxqS3r_n-9qdU0hfL6LqlArkthxlfqGahHoPRxN3Hcy
+SLPNNOTFeWmKB6tQEHFpWkDqf12PqoJh_T6DE2CSusZjVx6-6MMGWGv_pLBMTfdZ4xo2dzT0oUUmWr7s__QLpx5WVUQ_EbPViL52_ICGs70IhPxuvqeMi-2L
+TWeMrlHZ_HJLeoP6Hpzb1D-tC4TDHClj8nx2YqFYpm4abHjGeBttIovfdjitONtA2gNt7Q6q90LcwGYP0aS6L_wtOkEP8io_MmjyvjQSMysyuJx61iusvh4k
+BSHzJ1WvfMc1P0n2aXBBI1gPua9UVI7eoIFM1EjNfB5DNS1znY4oVpPK8tGejq89xFgs3d2-Bt0fGLQ_0hfLG-nA7WEiIzLXfWA2zlB45IMy9X8277S0s37J
+s8mx9hsMFmTNX_kJbfFjqdWjCwU9NUTo0alH0k5nDO72vjDIhwxN8aUmZIqNr1ULJuKw5iRA9HspO_FBIE0bvidO7epEJXuVa6A4LvolTyWdAmdaSIRA4b-j
+TI4Yb8Qdkm7HLSlUc5y6lKH0weYkC8xN2SHoXuzmf4VPEPMjik6bjcL3lSEDgvYtKZ4YqWRhI2F42ZMtJ6-acAAXe17tlPMRd9cZWv_0oJw6dcIvhMILNCJ8
+MsvNpOKfwwuFzyAwzSUoKBwUZEKRoHNrngr2tFBhni4OZa3ahrMXYBBSewGo-AOhQe931HalMAPbbL6fR8J8U0a8a8-_KlGphOejQLmr9vkI4T1feBflMMxr
+Q9lR-5z2qqG2rfyuJNcMNnWTFDnOUbajGvI3Zj60hULrrSOj2j0EErRBBuPh5RhQbAGSAvoYP_VoPYGPCtiH62b-QBX7wlBVa501P56MJ9eynFRTH0O85Flp
+FFKRh3XpWx6CmK80_X-G61StNU23HrT55V3Z6g-DKpgph6uJTXksHB3x2G2-0Ym8KTNvp7fr9bd1s0kw9bCssxx8EyMTUjKinltFZEiWWqpBwBtmmlswq3C6
+LzC6LxkXpwJsCTAFOsxQo9wpI_eL-UmVbrVqeFGdUIV2NpGxuzxc-p7cMQQe9ChOxzTpya01JwHoX6UTRhohjrC0mq5SlmJvWQ08gQnK5F79Fyta4L_Dpwzd
+0dl8y8lkD61jYrJ_39OB6aXGPcB-5wta9SwWoN7rYhmbGAK54Vbs6TvsO82vKQS39h0x0mhj61AGL_2O3Ifxc7V1dH2DF_uSx9s8HTD0IC_me8lEdcUtm0jM
+HBxOnzzU7KhYeD_aTsBTAI-KKI-NPn8qrbyGK9UAhZyv9FMMTFO8ViPQdtYZGV0_SIntIbyCua-OTP-mUXBCz6EeFlDttyl-7nwAzCReIxEk23_sb2Fpc92J
+zHRvVktoSK51GzZEfAhB6UDOy0aIMks4h9uWWDfRkcczoYN61vCnuPPG97REvoQDG8OZLL4XBhjeYhO0SPZ6y3I7U0Anl1kConIVq7GYp2b1LeGT2vG2pVC1
+qIE8PGEweR1XeE6S1ZO_dxkzqxwC9DEYWvklRG4xZbEleQiopOyfEv_ITXgFL27Ipxhrgz4T3GnlqmmuHNxFhu1UELRvSCimjbfmIFKg5whDg9qN24dia-wB
+KAXqRoeqb3NEBQpO7JoEaeLuCTGt30crOdJfa5Qt2G-EYSpqiBy_-9Kh0zLPSVlGqNKTvkeApZbVtmDplSBL_LQaQQwTmzKuADZlKkNfe_nNLwibw9t_KwHO
+ccj39LYXADKC6s8bIX-mDiis91nW7p0gwgnvGz0cBqSeafYawZbUMVI2hx1lEVoH5ncHahq0mcwdQdrYspzH9nHHuJXnKqPvNgo3Yejezo_KFUYzML5_AVUq
+5ETvrlkw49FoZwgcbzJIaIP455X-Zab8JRzTCIHp0cR2K-IXom58pPB3fnIRkKKeXKUy7dlQF0YVZ-EqrJmvKLzigKuCLMONDTUkck3D5qdSl0dxCT7YWEom
+KYqLJaTjq_fFT4CMfFX2gHHq9UmC5T-38UcsWkUcabkXI8WirRX3-6FE9nuo0WZCW1usuCdq3J72yCEZVQaBQfW0fR1zuaA1I2p6lhBoruoAOjtJA9Xd13pS
+s1_-nvCRAGtQSiihWeMPrRvaGWF7TfZsj0xK_1T_se0djwRLxypSuLz1JtQYhiScFCO4B3UkbTU4juXCqzVAD9gna2_HWRPU1I-vtPIMWz8BzBJL563zS50w
+APCuuCd8TurFN76LuM7a-fVfVEcQ4wwC0A7odDjZvn9n61lUX0DOnAjHO5JZ76MTYD9Spmnddv3TYo-1tprdPns2TTyL0NqAFrdHzUIngVYEpHGA9elRm1vI
+UpvmAdPXw_Ld1goCzWTDDuk2EIR53VYQfMipbYKcHSBs_ZtMIfqYGgi4bS90ZzV_I9qkHCQBbGx3AxjBhuKyDj6FqkKaLKx8wsRlppIC8VcYclc1ozQF2mRJ
+ji2ujiiVnHepZESqmkk343udd7kR0m_BUAWfZJztncxSdvgWwbWwbyr2O_SIwOV7nliqyrCrtgyoNiXgedxvT1924tLEUqVpHgtzblrjC1yJktPi-_GjpWKI
+QA7-uaCNihFY8B-KLWJVxLRYwmf5Mq3CAyuqGdn5cB3x_EyfPEfMFUSrTiBi3Rz0gyDJQ-3IG9x7r7X2U5YLzLSYY84nUyRYLA8BZTK3hV4gU4-R3UDNunxa
+3iHytPZiP3nxvFH7uXBA5aaMYaerlk4PkkczlsIg60YjiJoSihFZu57unKiPLy7Wk_fwdt4B5_g4aKTrZMYqDIfrfQTrbYKdG37n6YErYMQ-ku2uelMU6bnt
+-4NcuiawtI3IlCl7ZFCXPU8TX4uuaFa4UsR-mwgfgqcwoOj1GbETmh_FM3dGswW_g37Y4qyCO9NL5_zMDNq3OoMXdi7nUrk5Eqh48zzfqoMhJLOgQfCe0e3P
+5hHf7flDObabR4reyIR7iz0OhKEzcaDDWVRNb2O1ZhT6NCkibJNDn8-JFXjM6MLUp_IOQyAg_fYoo8OJ9U1cllBvWVM9f2b1PVOF5LGu1i6AEONKfOiEoUXY
+dVEN4xbSlnJZjEwBB60bGlmTyD1C7sCkd_Rz5zfa02UyOBYBkFvSDtp-1ejElaaG427Qwk32PuUntb6CbSqwJe5Ywoolpi2G1Ik7krs6KgQ5uieU1dZ5oTGo
+xc6vkwMsMOvkqG7lMwbIe7SYTYer3zTmR2cj4P97aF1f6zP3fy-SXp4kU2XdpPwjn_lfAZQ95MfHqZr175h619mx06xed7iAYs0GnwL7aO-JfxZiM6oc1C39
+kVGdeitOXyETqMrS2Y_QKlPX4BvA__pExrxzg-Y2ofwdXw179PC4PAAPNGJ3q_gopkLWXHS7bV9Xr-3HmqqpYpKPTZk3eFIOB--dPMkrvKzk6oNEZXlRucyI
+o484B-8jXL9B0Pv7KVI0S24QEdYc3hFGrwdcl7kH591AyJp4UBz5gvdDxVcJlXHGe_xTv6BU8tftHznWUjBKKdnOe_Imn6jd3tUaIZSlVwhlULtpym7s8YRA
+HJham8PIUAKQI0cKExYtWc6MzPf623VpJ-MPDtwF4xB_9JvujvWZj4ig9FSSVi0MSgWscqufDSaiKi-K68NCzIlw_H4aF7ctK2BMXlnOtpptwTWrURQ0tGdO
+_l6zgg8MznPpVZTJPpg7Hnpd3tXi1jc6MQWNij72ZSFS9ODQXQZ603W04RIWUS91Ih54rzNpB9Uo0KP4v0xvdoDVG2LexzO-7EW8QvWJaXa6K9c653UXmbr-
+dtrWge7hfvtHPl9oczKaeKVKpYOQ4iknKbdZEuIIjuTD3S_OqqNb5oiCA3pTMgCJ99Use4jMNvZJ9O1UZOYZAVwb4FIFgcrm_vmqU2066XSXdWYlsJJb9eEu
+WRaUi6vQArYCncaY-m_QdhP0ZHrG6mEBriV6YJxuwts1qobCdUiTjnCpt1gBaYqgv_Fv6zukcadWQoIUgh_l1do4m0MwvcdoBFwGnHuwb4GO6RcFJ0ssM9wQ
+woEwVwNdv6Hh2adaLVbLp0FirUOmP4xXgP_JDrZyILAsH9GeE3k2g_-WdXxHJQaHqOUnURywNZYvTtxgAwFCCYvtnLpxymTsILbkDgagRNeycFkhUhJtuHbR
+GifhSzEDMPOmOAVTxiCs46zQRD9T6e6Xcpy2drWXP2CcDGHjW2XxxhtfL3oOpc72iFcNh_OEY_x_gOduHxGMvWT5xKeLCKHulfAHLGMpmkGOy6-zWJCeXAm8
+8ng93_xv-ARBdz4bJJ2WdrXWlem67ZQ69QRZe7q_kbM7qIQc2zQ0c-qIGi4soeAla91FqOxOPCN56uYOthzCSr7yclR6bXbuOKjt3QT4y5SvvhGeWv7ocGOu
+SLmPxEdM-wKyxUazGZCQcpRmW7dv5JON_4acBdYOVgLpzg1hpDwsaRCysMjkIHiIf4BUxl4ijSZgRrlNI-v1uUTjO8pNERpPUWU5v_oFbHLZqCPZfK9eQr-d
+0bqHywKaU8NP3pK7b4Su92-N53AlrDplHSzPjt7jPv7a5tormV8pUxf9Jr9yMznn9KPpYZeq6G3Xdmd1aXAdBwBonGqFPz1dcm-A4GuCc_zzSwQlQasOfyD7
+6ocWjzKme5TBE2BuMkL_7ky4w9JGiZ7XCCWF1pj0M2IJzumqj443dAqGOtlUdzEqdnF7Ov_d0JkKoL3rgW0yS8TaFnDNzHcRtb2pqx7WlrUlLc1BC1X8G0sW
+SxaaQO8GN5_cY3glb8pc3pRgWLo7tAlnQfpISyDbK2896cIkAYb_uXSk-UY2sS0Lq9kqw6-DPrXIkJE2U61zM_irE97rwJkK2Vc7BlNoDmfD99RoKiJJHbiS
+PUiWU4y6auf3ZNZMTkrUta_7couEHbepulz6SX37nW701A1ls4hYqC2D3toRSz--liXqogzlUdGtScWy4mZV3tqVJ105QHrtjpIPe5_zQHJRhiQLNsChIPWZ
+M1eFp5MiKaKQdTnJbXFasLIg9dT32CjDWG9HE7HJbKi5JnLY6jC45F5__0OoX-fSRNwWuqDMjEls1jeDCuQHgGP2LeA0VE1YPV7imRW3YNZUbmv1uWKrtlpy
+pGJaZ7etUZbM6jenuNiAAtRGuqcUNHyDga-qyozlJ-LhvBq8ADocjv78vQXq7ZODFhL61DltsFTRkNvKvkZYCt3yodArdUPf51vmiNbbkypjy2yj1qWHftid
+xYigzsZTBbPkoBvIJRs8AB5fXHPYJE0lxVo7QjHS_DuOYtmNHrxmmEE0aS7cJq99_XZ6FBwMHXZFvAmq_VEtmfABr_iOozHU_eljsLRGt8CNlYNhdLzTDnWp
+3Jf7b-QU63Z6kdpQOK8bcnSGi1pCGdZP5_hZfMF6ki077dn7VI4k0hE5BraaT3b9nZtg9sbg7p_kEoqMwNelkmni4GMZ41t0Swygwr-fINeKp3oclaHkrb8j
+hPbCBDDTDg5u6Cua89VCKysWQMTPrsv3dYbr7FE_KAUvWVqb2CEq9n33IHsW8BkdoxIYt-LH8aMq5o3q8H3_aBbgPNnGNrMzV_HufTo1S9b2zLIS_bjln5_M
+Je19RG-IuVBNmhtl_HOl1SVDqye2LAsdx65BR28PvdM9wIC5vvfh_Cw4qkPBGoyIk7GKv1xzK4o4p9AbETLHSRxrjz1rJPf7SOBxFi_yUj6mqnrReTo8QYzI
+CdEka_3EnIumcl7grKF0EZXqzeLvz7q1hlylv6aBpCNcSkcNGv75awlhV9aSB0LVA1YpKU_coAhRJ55l7wnLjQymmKPT_moAm114AmEhUXriT9dF6vxKqjcn
+wwsLbXfBV_oSYF5STNmL-ZklhR0KNKtFVHI-64TfvxhxRoblHjdW9N0KI4e_FpAUn_wQ5eYoqrR24XVaf-0P2VPqvBUOH86g8lHt3Dzr69UG6dV1m61_rH8N
+NwGquHf8_jp3kgd_1ve9o9_uCmI9VK5AO74c_haNXIZ1eT33gYPWJxoETcsIWim9kecM3LTr_gOuFg69iC9jM8O4EMXEcH2W13IODYiwKiI0f1vPGOTFVTlU
+op4HPRmf6JS4rP-M5DJrYZLPNuA8v7Wo3-AjUNGZU_j92OqMjV-_x3bIO7zT3e9cBuMG2qRtffrTOpKVSSLkQvA9YhRwbY289d5T06vA7PnGX4X2q76MRyOG
+DG53Cg4t4SwGcibYNaVdIFfCHqxcYDHkcAPTK3qXEDTVj8H11app79toP2pq7TNF03WKb8z9iN7enOJuVh5uatdyzIEmrAFx6l5UPdLCIWYhEnqeWw1fkF1o
+hP8Qo6-UIP_8pi88s3gMSnYvk5TDjDUC4iYT0YRd0HS_Ff-xtJaN2nhJQMKVTNJoiroyAseagTUAQHOTl0ZbUTvVmJIIooRePcrlQ-ab9tWZLrI2QSNbvjPd
+C5azTlkV-dR7hNKqVZ_fb6eI-0VnOop_qrViZmSL8vHjh1VWNPcuDj5BEFwwDhv3RlVdyw5tQ4LYjsghyNoHPs7AW5ECuqFp_OKfeTt1sAk7HfCQ8WcQSeJV
+W9RreDSLanxg0a1tyTsdqmD-fcDThAJIS2kddX_2-pGjhit1mdx7AVTpiDBIsW71XwHiQ91qWkaKBwlppp2TxDfcg8An3HnXWh6mGFjY5M7itwECbXKOkRgS
+2rPS_8lFiVfqQbiCztIr4ArqtRjV3-yGR4UV2NRnNStZOjwtD7kLuuv4eA6KiNqbU0O6mEda_bsdODnY3ur8MHekki0u-YJKNalAOtLqXfYMf7e9YSSJPKuP
+4Jk0wrdOxfJqWawRL7Q5HQMGQhcg4ypfV75-o1EmjwFLbLbV5Esn3ItcVw8EbYSaoIb_dCbYcJg3JCPfCvjM1pxeTb9-JhGEtGSEAm2Xfk7iyAevHp9HSJf5
+rN2G7KQO-twVxXVXyEj1XTpLrlyQFLWwoATDkEDVQITQZh1wmGnhsXWfRMMoC0h-rMicNAkeQdlov_qrdvs8n85CX6QPJObh4EcPABH-00WwVnLnxtpEWSd-
+F5j3gdTlXwvwvRwiQhQ752qF7v2vgkNGKUrUNO_QWUVvs4oVP--slKvLjVjjVCAWAsrkEgQZdaPh79VCvBURJsw794VodETE0OSYpmkx4LuTY52oyklIdTXE
+9TYgOztrz9sMH0v3Qixlre1heP8PS6Tl2fpw-dA89uun5lCOT2ldpLNS8rZffFMPuq-ysKhSSxeOZmb5HGTJcmpCgcLO5IbeB9nMVDg02VTTOejM6nBoQa9K
+gCLpM4oukLvDg0EJfIBNDSqKXPh-0Yhcdg4vXqV4MR_-KFK2VQWoibpG8ToCIm_lW8a98cX5SC9LL-jTKtgcAcU2Q-edehIuHHdPflgo6uVIWlsDkRyR-kw-
+2Xvx1-Mhtrr1fRyR9P-YN8ildf870JcEhDtsmrSDTxAl7tzlCbUyOxcngAymX-tHcw_d6biZqcIJxA2Ar0bnJWQpnBE5BpW7qLMJo8KkM_emSzn2xdE3iEKn
+rJgZSW3BKlIz2BNFJtaBdH3J_RdXGIFuHB563qscaFK0Cu8terlfDnAfZJadRbNqew75X2hp495zZ618wZ47PmnSfwxLvdYS7fKgJXFM2hbni6SDyAkNgv-T
+kbiyVg0fFcO--6aQKo_WKVSC8cuKetxClijyDq_hMlFu7LCC-Ulcd8nlQP-JDqd15m94sm-Qa4u_pEj43VHixazF1H_HfLRrPONyLEZ4zgLrX8PoMQgHRTzC
+EA7QoEU8mkNuH8LtiJN-gCOSLqiCmamyZgo_CaOyMYsgwLJSevDPxjKkasxbqfq65xj3yO75PzizKt5GFS-Bv_GklTiJq3EKJdDixnA2M9tOLk7HbZ9S5cL6
+u-vObzrEeZjZVaZuQJV6Kutio3lRMky8nZ2BsJ7M99-VwAiXU22UPT_OciyKqkSa8m8nBUt_oPrVlJM23RByG2WMJJQUK1F-ouUb81ogUsMw_5TAHSLldnnk
+ObRBLi61H1Td6duza1_aySAy6k5a2ujyAUN-TS_o4ew4p6EnUkjwb0W4qV2SIFvuVFQogvjCtThfg5SDj62JV8De1fN_kENFsjGFt8IWUyZkhsLDsrOBN_fp
+wzAu7PWaHVmC38vGqZzDn-WVyNyoWRkOhPHmJQrbaC9p96wspiznv8Lbo55jlu9rIQneJtXHdYaEB73de1A6LyVn-WxdyYmFO8Z5cTiz-DOKNXF8xjnARfz7
+f6zENSN3lYAXofn5RqktExgCvI5CEjn_BkH_IbOhZVHR_naVDF6viW8n_bouftSrbHNAO8ZOUFDBG4JFjbMfmLuFPCzPiwwLTG-Nt0jpv4DqUj0uQ-iwMCoQ
+apu9DB5HpvG5hefj9ek6vRvbXD2e85zWLuR9sqReWOm3e-QqwgVpCKR7LAkgMLDhmDzt8NmWdulfYiSeFz22BaDCC31W8BMgFkFxNmeh0zjzcbNkD1XM4gjp
+qktHffmFLqLgaxa0i60_SMbJ3jVL7daeZB_CQPpezd4lqGsXBD5RjlYas8n4-MmpU__QB-iEwyc6-APUrLCDas_xAVmWy555Y9bPrFoCxp5Qta8qjpm2fqOE
+mnXRBBT0GemQc-rfszlSJQLLOzEtFGEqNxOuCe3xp8aC0NQlq3mnDJqbhabUyvtwjOQlcanBDbv0PgtcwHPJCmdQElESOAfemtpu_PU_HhDaBifutlpOml83
+fe3rjvl1VlWT3fqGLIXmIlT7uaeLNmYlnXenkHPrk93EjcoOpjc0aKtcx7-NHKeOzRD19UJwAys5AelxAkIdjWo03ehbhOaZffwhbrdbTApImT8kWt-1LYV9
+oS9MSHvEWaB8t115GPmdYWvcEPb3JSL7-eL5P1Rug0r3Fbb9IkyxmRewhnmcb43D-EkRBUEs79vOwdC_KtC93-y4PZ3iIp9LwddvusJD2TzZ6GOMkrYdYRmO
+X9iwNNXZl7bddfz3UJ6rh9Mi5DthzARTltfpnqX7IuK60cCxN0pRm7-CHkfRloobV6r4eQlwX3JaQ4a4EU2RiY4BBL36-gJI4yGS-ijdpyi4HLtqnSZJ8uOR
+jzZIbhd6pQIIMdLkTwqtZcxywquoYphY-Yg0Y1XcV7-e6_0iIKcXqz7sXfptfESeo4RE4RWWuaWt1Nf17jg5QsCqxHNzD7XhJCaAS7kzHCxAliWZmJxD9Hze
+hoL5yaK8cJIGr6PZntag4dR1CQHNFmbuK7XJ_hbvHibAFlotkWVgKQvAPs9LAnCfU6du5P78kdUjCa3Mgp-EKLXaAHtPG2_GVVCWWkrv54nRpMDieGp4FLzT
+G6ibo6FWobPci4PCufgVXoHrqLSRqQ3vtrYdRlYusUDvd7Jtw72_HjA4Nuj86HzX_mNfuUK7CEzq0ojulktjc0b9HThc1qisaAMwMap63hq-CZHFKtR0Gy_2
+HBcZXjn_Y55r4u7i7rugQ7Jsc0aGwyzsP9KPE0b65gsPhanJtSeqBuCWJqIrgOALScLA75ddZyiOvjDKMSU3dYukw9Mi1yh95Qg4TUp1FOEjXZmF_ffPisSr
+863dgS0AWuNvZKf2e971NjAv9GAZ9ErT82OupE16zhe9D9IgGvgEMG-Shq-G2SOaBWvmZgwgRH83zck9Qn4-SQ4WXe0zbaMf3TWjBhDpts8_gfOCPm1H7AYg
+x1HWznM2HaeVzSuOeSSmpHgJqkmO906ucBudUDKbJRyLhZqsqV1WoQKOBUygDmc7oP2TVtU3CJzMAst7CMhohYK3Y28Ld-fES2mHcu2EOMoqumwhnoyXx-mg
+alGyOh3rpCnUDiI0zN4wPDfA1j0vUI0wogY8clZ9rRAHJ1IadrQY3gGxXgTGtIuoEkhkaUN6vdBWMgkkbxsf7ovXttJuTafBLgcgG0nqylJfiJWeQEgs6q6T
+DnQWwqp55bXVRIpxH-vLpZxZJWfeiE_Ma5IDs80vq0NXkIO8IqDOyq2bCTqdY2UeRdx3YMwMquOeTaZSXRF_U32Ayqi0vOib9KulfEG3SIIIw3U4TefGkK0P
+YDAK8hcoK3b2vEzlMYAXVhXl_h_vv1C2B31w4WOhT5gyzd-3NO7FiwxWkY-zfdUUxfvfxLRu75L9EA1_NOYDK__u8hgkkVnihJQMZX-HWKoHG1r_bRXcy_Oz
+LTOHvOxCf-TGEuWvFM7g9fTa4WHgV22vs2mG-_MpIvAXr4Qmadd5qHOWsx2ogA28G3ASdk0pFSUQ3J1iRjK560-njI5fv6VbKur0W5T5nv78Z_LYHE1isW0L
+LdJzLf20oiTVLPc2peWug9cNn2lP7bm4to8iT8enk9CcVrqDM1tQSxf_8oJje2F72zFvySfck7O7QO9D5QoNk5oNyAR2PNpHrs88_WsuX2oIl2AWJ69MD89V
+Ox8-qZEy09hFUaCYo4KEpmoe_g1gwPbQMoiy8oGgNjq2tIOh9aJlBRHYmMhNdzpOpcatWzvOnw-L43AYfrOK3qNSzIVoEOEnheAZ0nLa59pjxkKUprmtUSPg
+wyU3XzF3d9vIw685avkzW-wsfFgP5xDkgCVt6pQLzT5X7lL27yhh2COPVkseXJwIEdDerjoAvlQrjnYS2WXAyr-IiuZRfjgaEng_RSzLz7NQhS5WFxaGhmYr
+zF6zaa4DSQx_wLcYs05Znh8PBNnKe-AEkwL2RUapjcf_7QsxtgBYhhdL2A8wvm2f7wIcbL-sXbLQtT22tX5jL4kE2eRo-2joiB-Uxb5LdQ6rDOvcw_ECYQIz
+EuhNM7wq9mH9H_w8iK2VP7Fss2WGtGU7MSVomj1_AHxlewsYhE6Sol5-HtvO6zZ0TI4lfcI2ZeBHdExhuXczS5VPBczCSZDZbGW9eaGNBQdhCcl2thegiIsh
+r4rgy2jAcKGupQEXrgngiGvWVDb7wKgloSbQyO7JL1dfi2YLJvqUTQXxqqJs5Kw2TaiN2s_XkTMDa9HBDTj_pR07usp57cKU6x3-N25v2W405jqWmZojZxBR
+8A4mDL_JpGUxO-ghIoAPv8R6A4lbu0GzOpwHozwKRrbAIgNat2M6GeIno1z0DY_FOpGat4XF_SVRJoiUHL9kcX06BMAJbvPS3iI7CBSaEiSvD2Ep4Xjso_lC
+kA3RtSmQMNX-lPZdc7Em23qM0PeDfZRFofm54QS3hKz2w38FC2yPTCLVn9vsmilGhfuvBJFoL5rKdlP9Gcj7uYW3h_-QHacia8V77QN7Dq8jIgj8ROlnaeGw
+HH4gqFLpdAoeQjdJwYJ3WYIQoIXj8b8zQID7nCnvikc9JQ3ntU9HQKGR1iHpGFMrcOrqw3EhJjbQrBeDpOxk-C45xlhFFUbmbLgFo9bHWANXP3-Hf93JNu1X
+yhCX0yHUDgQc6DG-415fTs9OA-fslJekFNklws1K0A4fM1PFiQ0flSXQvMfTY8IS7An30Q0bSSMMmAsuOT0xPFKy2zg68bJNxe1bI6abpY2rPsrwadPd-wK6
+_DSlOHgXpD-gk68fHJ_9Hxx0qOHRKxiOVt2SEMCN6gH3glZlrX49D1hCAkOMebNOPwuOPHfb5WdC0GB-EZCdYp11tjSuz_1rMA3ZPLNxV1HsNyhJHVf_zewM
+XErDZLB1nK5uUsRNkvUvWlEzvbcNhVP9e59FjzfMDnyP4D5uR29cnIb1C56hmvAlcEaRrdDiahunvQFAT8o2bS427ScpLLyWegMEQFG9B3sFXBkZpj7GW5GF
+hQuej_4hDowLFc8IT0QhP0bER24v5_xc78N3fO_glJhch68zuQ3wSe1-8lEl5BNZ8AshKbMZS45UXCVn7hQZxJD09lWpA-bzOq-JrPx-XFYlGruF4-I5heUz
+CgeTma039U4lG0yggveGCpGjWbdK60nPD6TgpIFt31twXWxp7IU1ZJzR0pFi13m8cvicQ5pSkztHeKVVgv-ACgt1U4fvQwfj4mECLH-kp1lYKOoU-0sLmFfx
+d8nJkWWUGA7FtNILJSR384V5FD6lNhz8b9PuClFUn8IHlkKeVWVpSNC4Dg1PcFLGn8_wyh8AkO7E8_NAZdrwPOjOZLucikr43tqtQPsnor6Ru3N1EVh_aCOS
+gMQVT0j8JGw3AGFzgF9jodhYlabACwe7ZMrBPe-hTJDAtF0Vc6JCBngTpnRRkMp8K-DTxs3Heenv6nGTcyns9KDjbzurer9NvyJWYnvapYKizKJLoekSiV0P
+GJgoFW1zqOpR2icvtBfxiYdG-65429N5BFUtDFhCAvi_rBoashKI3dA6-brR09YWWUo7-r3ohLS1aa5AwJKjHDJNqwGTSNV2_Unf8GmLqcxvQtxim3kXtkY9
+Kt07IMYh3gKG_UDY71aOcBWATWF3q5ampvBwKUb_D6DiPWRMBb2JhcUCoOkWV4Lv-fRDEvViJMwMLjHUnW3Y42h1aJnHe4QngXyaEJkkyXXAYTop4E7u9wk6
+sYYrsdUkjXMDf4z1R4jqZwT8XAfQj6Q8Z1hzb8lWzNuhfk3BmfsAKyzYKOiZa1u94tKuQ8ybNdTIjp3q7DwkVtYp_R1E42ZWiWQl8LJC51cMlis1e5JC5S3I
+rxWk0YpINGU8hP8CW5cNWu7QmyVkbLJ2QWEjFWDmbr5kPu97kLWLPmAhi4TfzxXuYoBmKhis0brPPs_Si-CSOKbZXrL_KMZl0oBVcKifUaPgYxwNOfj2i2JP
+oxnKmu3hbMhISeH91fpw512Eqz_OPzKjr_QyL3qTXBXldQIBQfAeMXxBtlppkSvMKLYs_CBqHggPu7qNYUQjM8nOrrYD6_bHzjye2HXKE1D0SUwgGRJLy99j
+xP709ZlrWfWVT_Xdoig-A9byH2tgnseiGqlQfEuwdmVKJV0Ichcgz3_APg0649s8dj8T3eSawupeXTEiF7Fouhul1zl6RIco49s2TgX9908YL7dspaVdLXK4
+wI6SRtR0Rva-cSAQfQdgXW6m1alVoTF4gcQmVKW_MPoWtaC1iVlnc_I5pl6KURBc6C0FDsUvlT3IwaOUI3Jnupqsky0GgNya11Bjy2yasMe3Q96yKcoh9OOz
+aQkc0V6GBufqnxfrdfWZm5uF7W14A3znV4323i86YebgqqgdGHZ1WNZk4TidpKEededwgKbAESQefw1bNSJQguMclGEvxMK_xcQffILfgF7yWc0TqWJgJRga
+p0owY6iIk-bNTqferKSfbeJt3SNlWiQmaqnbJpYOs72cNYG0fLcvwaRp6Spnj4DlmEfvlRrALPrGSM4XsJ1Hqv3MTytAxl0zX-c0YtCUdg36IyRRCM-B5ACK
+F_z-_gBKU1NbLoFA31SxHD0nAulx9OA2mh3fkvY9DUAi3G3CpiUQVTKX6UDSazWbWMYvDEf77gnS1jKZc0ZkLtQE81e0ikXD9WC5FjVWf9LP3T45xU7cyoJQ
+1XlH57c6ZmJisNOPqENdIqsMvKxAQ0a5wusOOTVuaP7gzM45pQ1lI0NB3igv2KSqzC9djqwdnH4wfMNx_b9ToItvTqKUCdclI5AF81ptWeS4YLNDsdDRbyHC
+6rQjTfjyQ8XcEvqO-SBLqnIhK0TfB7DNF0xc1kcWNvxc_l91PkSJmL9f4b3Tvih--nsZxOZwF9Z4Z5vWWMqpjY_cX5mGk63qsAZ5XSyWemRaxn2G9r9dRBIb
+jRtBRJK_PmmE3Ar1PfiY9R-W_jux2ouQkbeVukcq8SuA-x12qm7qdi-ZXzIATN2CUWjqWwGQwRTuoXV7S0f6WGjNqhyc8CJwCiHC6rNZ3fveENkgqxMYAnga
+cB_pswQxu_HuqAq4g76dxx6DcUWuKUFsPHJQ7KNTvWcJA8kVmTmI-ULjZr8hN-aua2O3BeWwOE6_YmfENYr3lBN_1AtluTrXpmY-DkK2zuBbALoSPVc6IXQ2
+z6Nad9nYm-VvU-LO8o52jLDTf7_RIf2yQQrRSl_pu89KkMSBy6_IKewyphpo6fXYFgk0SrJ1p8qjDCUvpRgJgwGKVfhYpE8rjxK6h_CTvpgL1NDbBWIVj_7j
+T-oWIYvstaEOYSYYFxtvoJV8f_EMZ84e0CkaD_vHE8B818n6ebaTfHIH17rq7ZGbSKBcUjG5PfFjwYhzbsXEFTxSuDuNN1tRWAPns_D25PVMLESP6_JKUc4A
+L8i87t-fr500N0UXy98Ws66CkuZOFIUmZeyIpjmT75Qp09Xq6sU24BWm27dBLJOaRTci3X_7kQymh_FplhyA-7qrM7YE4OacXT8NwuRVJ3E6tIV87-SyHdYW
+IAZx_tC5I-jLi1kY6fw3qeWks6ZhSPsQozmCqgLbOn7YkJzmTqk-GC-05yJSIQM1kn0qkFNtGoPwX7aMvp7-UFS3Fu4VfeOlG1qMF0yqTHBQSlQg8uAtMjmb
+wv7jEn19cn2mkHjwDThTawxQ_lYDfuo-xYGMMvDR7knvhsuZuitx5xHZ69sR7nVdZNsZ_JPtu83UlNOvJkqLKumv3_A5y2_gNOILmUO91Qa-AFkmpp0uNA2N
+78i_8otBaB8nwW9TNzZTui1xikfQy0j7GLyhQ1ER06n5MrSnbGJkX-C-k5ew9z47PABJnXEMxYqQt1Bt4NT0ILT3DzBXYjZZQlrhXS8FPdBzgBUNYDcEN86M
+E5yw6jrcnuCMBO5S_bTil0__BPDOCJDLCEAuCjyQQcsZNDkz2F3fSYBSBuC-rJK1rm01lXDr2TOQ0ncAHgGYgNnebhe8ar9xSDF_EjXHUHDxzFTwWeTCU4BW
+3xK_hIowjcrXXxEARaTnTBDotGMZ3YMIMLrVgxTjkSwetD9W6vHuDBoblf7p0NC37ppspjQop5DvLUSZEJTK5gwxR0TEITQHlnvwuqaMjBl59Ee5eu34w0RL
+FfJPuEIio5MeMiZM32wXRHxhuqeQNlps6ZRCKR6nr02pdWQ-e2IASDE2Mbf5aCHtlyORoIF-kx6neDBolkKdm340CVv1D9uYVic1TKJYSr8aBefEktjORLhq
+9f-gdC8cDkxcUssR4eWctszz1j-fVciywAyRnYMYkJ2X8Qymk-bep4eIfv7MKKk3lixp2ULY2--0cRJumNoHOpp9gnquKbNN_X_PFq56uaTKHO2GATMnCHWr
+mEa7PSwIReJ3Yx41RrMK8rUWSioNiZBQ5Mx-QVGWh8EnDAdCeFj9KCKwLFAl9Gmtuq1IsqeI7FoWBNm-Jz7sNDny4ZgqE3lannhEyNNsIjjs-3sC6CHa5l7I
+0SVLMxI0SLoNyo2IfZXlEe6BlzvBCBMpSfYVF1hNWcyc-8290m4kZOBthM8hY2c4aZAx3JuYJmliu5bTorup9UIrmaYtAVLE2a6IpW5mnCAe7z1xzAI6abCx
+Q0stP3JAeR1Zjxz280Cr65aATFY_2h4MJ3zzRGAWLVbQm5eSx9KPzaArRvQ2isCIQ5FKTnUy59_8tepDO0Kjx9ws_QNvnAQZ5R3eUFI8DQzl8HAdwjIZS1gr
+jYftrCwLd2Vh71W43qrWPzwHvJeQImzcXoABSqt0ayJsVA9sittnq8a22vzMP_Adt20WF1r-1yTeziS7THPYzQHlqqv9Pi_Jzi7nbzxAU_Rp7LgS_OvNjgkD
+r5FgJUbaxtbjvWsEva_IMgeZ9FC5ECRq6FMU8zHjJTa12aR0qZuunZVihpLONQxZLjnAM49Wmcuki307lCTDS2K3OS2PWEUfj3rOuN_Q_r8c7KyGmp0aAp80
+exuDWoyS8matuhwBEumLtlYdiLe-eG72i7FzueG9zg4wWkFWoPomwXNgBaQ9Lc0QrxqwRiv1MI_KUW59AYRvVDzJQc40C67_iyhY5wZ26t39n0lwlmscMMiU
+M8WIJYbGA11hNQn-Z73koXa0APCvc_-lAU0cH_9Il7I35CsC7Df3xFG69mF5zp2qvTEjvPtWI4BQG8CCMJ3kRemsj-dG3eppY8AooTN8r3tPHqSDSXvCQ32y
+Oi8NbdPztGgGakxA5XU9CqSNTVXVT0_EcZw63iR_jrHtkkqvpHYQfwrHCbaVp154JN9GcSTC_FmeBn36wH91Lm3yhUM9FMledoZs6Zr5sPlfxZ8ZiFILahrR
+0yNZsZLgR0D20BSBCW_NRnE4kBIgJcg6TrUe8FbWHZpzgRMSsaiDGsUWXEpGBhqmHQ7GQ8l8l3cZCIPNpM1_AZocw7xY2o4vLaxfoy5Tpb-RhdtmzaEtUBrZ
+URQK2vn70cGAxiyTE4Wmc8hhRoYcuRPSeMLUdl3mqY-xR8gy4A8m-xkVbaNEHXCbO8sPrC5k6mFm9QV5PZ3KkVhJtFFg5wgNooOpyVosG-08MZSPdukudn-J
+W-O4upfeP3a_C4ap3uSsY3ULdhaEbfYABU-vZbFcQxx2SS0g9JYE1OgxuiXEQ8Ev2mHQhfJL_KfNTkG_e3kHwiAb7DuvcQEGXcX8tAclj6G7Jc906MeYwLrU
+RAVzsGWNcKSHNb-7K4NiwwqO9HgV7-FsyI8K-HbM4jFN1pfKSqaK4O62-WNrYiGj1o15kwcWNfSHOb0puE8MPcSvHCBaUy8ikOEneBihRp8hfQ8_ZA3yWAix
+s1a-gP8CSv8SOw5XXzba57rSZz67ziOnFVSeSPhtTGBS5Ea9Wxh5ew-xwqx0FrEKr43AGclWWQtX15EFMqBnj0eOYg2u1Py_dS2nwyMg7MDH7yAur0CObV5C
+hjjW3thpQZ57nu_VeTPZ0s91KJuVti1qYNTTj15YT6kT9nnAnVnzrKVumYKEuVBllH-77-64pysNXKtiirq_sSNJbg9NZohx6M3U8SkvlI96ixYa60_88dKT
+M5KkjdR93tL3xRhUpdCHLeKiEtlpBryYFQnOp0VNec6psRdsQDKV7YNO7fZs1pNIjswvQyO0WDIzasULJRTvAPsewCcWkZ_rNVVJ7gQ4yh56AuEIC2kpnNxv
+ApSICEP9bHThjJIPV1zwaml6A1r83OBtoBB-OfS9aP_HX1CjKkLdYD70Esnhlvd-u2JCTWQFEnMGE-x3Tzlo4a3ByZaRgkpW0yIJNXmhXgLeHj63_o-vgpe-
+w6dBij4vLmw9wSu1D4YGfMfogYhWvXASpADvUeVCNLtM60O3f0__VsuUY2Xo6NQV8gjmzOLd7RGIQOhNVDoERNZFb4hIABvnWP0TocfinUmJjKnjLkr5dAIA
+cbaAvQK3Z92IPESR9ANKLNqZFTI66txgyerz6qlbxHdafL3-qN7co2E0yrM5pLfGbwkWmID5ptN2Bhw-Iqn6XJeGlO5ViLI7cWn68EyBRjHH_o2h7zb1DkQe
+G-CjVVCesb-GzNzD56aoSr-q6v7577aCjLFbNWDFCoDSlJl3W765gfh5EMgiyzHGuqFaupWjAt3b3mC0seBcMZJHOptl_iNwI5-TrUxyD1fprggsT8bLhmlT
+fk31Cd4bjG3dfveJph_5stdC0Yy1o0P8iBw9iKcH4c4h1V6Tjy4iF-H60qc7KtgXNKNH7Ens5XwWmcRi-IsHoHY6qs44DjvwMmBBCsUWQku2p_97Y7hxpIfL
+oOZHccseNn-gFEEDPgwj3m8fBi0WxJ6PzuWoBV4xCtRHCAob7pPn0IV34Rk458Byrto5OvZoKCWgdguLfySn6phWAI1r0HEd7kW1Q09ul0FzWOXaZaMdKtcX
+lK0KgI4kc03HQlWQ5doeLxET1O8xY5ixW-yH-u5eWPPe7e4dbVAzKlec-0Ep4tGxA2JHZ__L2UCwQPiifmUOPBiwe75NgQHaTmjsHPXTGrX_SR21Jg96ySEu
+F4wLkgL8ay2Gn6DqIA8SSKW03XLtPOCfihMTBhwa-kblRrJzSoookdp2qBG1oCVdsw5CEejn5dhK133q1h_513ID79lgvcHn3KDBgvZjb-FITxzsB1RrMP0m
+QSqpWQ82Y40CpCtiCTWehPFesa719-tItvUOedYAegJkZP5ua9wVAMpBN2h1sV5Dgm0A4D30PZnhSFScNMkxvUL1yLEtPUWuC5YAeFghoa5BcRFA54sPYypw
+_VxNduPlcYWZ4wiaEFB3NCSzt6m-12D_exzd1n8p22pK2r-PA1SDlWd7ZyKfbxNQcRwAQqn1epcqqNocv4oBK_AgAWaYiwLLR8CF43ChIFhmo4mTJBYsYQWv
+1yeL4ESMtIB8bduaLq0QZSeCTkSW3aIJG_s4f4zlRIiTTeHC9H0tZ7c23ilrbQGlj9BHU_sw5mu4C7cuEFPqIk2SLmQbD1LoZcIvQ2brynZBUih5V3WyV3VH
+33yrRt82DhaPNAy_zfN1BM7JDhL3ItTFgb5DjyCsWth0wJFVm-wxh5OOOpYAfOG4rbCfqACm5vR9xv9WiptMcfYWCujj-TjSIEbrUDymGnQRafTQCBMzQeN_
+0JTaSLQGk0lyH5vjhRrfNus_DqOTY5n1fncq56Avq0Yw47GmXRB1rQ6ZHXmEJ3Z6atWZOo1p2Cw6ANr1_0E2Wj4qhH8ZT0GQiPg2JfECkpkEd558GPE_e0hH
+-uwjWXcXUgse1nV3s1IxVR3rqnY1DPM1OzCctJl3Xeg8o2pnFkbJynZvfDAOdn9yxu3LCfq4GTGh7FIZE5x8PmnD5sDP8uD49B-lSq9sdrliW7tC5LzRndZw
+nLc__0nMbpCXXaKE1mlMuTTdWLv8_KMRgXAOyf5G5aVgw11LPP9xrUzmESlq4r0JRzkQ_F87bS3TW4Mpvgf8HKa5QPTd-VtfawhpYzVwMntKdSYRM_ZoepaD
+AuiHmEUJql5iKG2QwFwf-X2ZW04oZB1Ev2kbGOgHGWTQy9rLe4k3_UPk4wI_yv_WwRrJ8VXqvH5zaxsEyA4We-pZkgxQ0ywOHjdfD_s-bepopDv0y8mpeZOC
+7cDTExZIiywQ652otSXV5xrA9HbA2C78O8P8g-KepQrcV3QvxMEjWQXd_q4nu-51gCzWXjgcFRAD1-1ImPHC1vRLHyCnmEGU0hEk3im9Lsb3ynd0HWXCxOMw
+RXbzm7DRIHvjy-wTrNegAbpl75zY9Ikja294bYL9FWxTuijEGi3-klBympy1mIBlukrigDsevkTScIt-4xAiMw5oGuu79P8YV6keBYmzs3jZCre4qEAwKkh-
+-leAQopm3wEwphviFBMRTVakUXRikKxSGcdl1tgVNjEPJWP7kHymr6_RbY8LZyOl1SbxH70AvURDfslaqDs7J9-Si1i3TvweEd4vsgqxGuYw9Cus9xS97OVN
+HqLJhMeXplPT58OprgmaKnK1kKMtlSATY_DZmEmpsFyLkHEWMSEKzgqmVvwlRr7h2lGl9vVyVMVvT32LRdySkmM6vlPEUq3Ea5ILzNlpMsou6OXoXUFP77qC
+hPuVIw1EicIM_9W0GHYwioV9_j_AIv54dsCAJLjZjsACZDnIzabp9leWCz7w0RHTdF3B8c1qhIPFDuHyoSD8SE2PQqEGzfMdcBc1C_cx0vVLNwf60DpGPQJD
+ZGwd82TEVtPhcwQk9z7LPSmHbSzELl81gKHIhsMasHQmQIRLmSjykno9-1T7adeV4yEyxakPMWkDxAOpKNq9nKfIiV70TZ0jAG2oVhAkUbx5GHZNyJiltAJC
+A5qXo7EtLFqWLsNGQmiNBvaMwu6R-_MbQ2taUgoc_UlF96h8NGAENtgNqVi9HSG6ShjtjPRKC4TdkKeR-HkqBgeUe5Zo_0uQRhvCGAb9srbPCqv92c_Ckqvc
+qFj7gfguV7IblS4RGPACBJbst4xr1VSpsdrt95ZVUw0s_HTtuTkJ9ZzJsqrjBERkG_XXs2wYQNJyv2TVLcarzVNwmTmHO8r-A9KnDqSM6u4UgI48XJF9eoB0
+oV6zOrQ-1QJ2mBKJSscil8JMT8iXvpSqZx9zlwFdiHVhHVaPNs_E3J1coTTPD6Y1vZHkvqA26wSd_n2pbo_iMckKB2JZmluzpea5bbVj5ht0xUFpzsT3BB9v
+8tdHJBlmgTSDrslHcQgYn-KH6zt-x_lw4_JuYP3f3BPn_P93JWNJolUKW6SxYfmVWZ2bo-OAISMYuqI5oarU2YRzB4sLAy_DtoS6y63ImdCOcQdJETxJ222g
+Fy1IXKMLVG6njijrzSN0ZQ1Hm6De3ixMFOZtBIjOTh8r4Uw_-3Vqg0ymwePCJM9jbZJbl3gDvm749rljJky12FhAyr-meYD5EZfJoI3Bf-ANEUBkB5y_k1db
+x2nd2lPjU84Sh-P13Pi7z8O5J6lLjtVmYtZGP8Bq0rwJufTNljIN0lhJhEw5GsEnDzLpGvtGgbBgQyCw-YRI5DI9XMSEdUVFpx58wkMhN5RY4SdAbG8hHpTn
+Zx10EXQGzs2So9HN4OU-TkcVTC2bmH-yqaUYYCfORnyVRx4X9ax0OhSw4-arLwFLR92l6Ras8JQaWso2yZI7T3lcuB-_mgIrGItLObe1vsyrIzCiog1VT28E
+YzCYXBXDavoFtUfbzq_LSXLiMk3EQZVThBfYTlplaDeNgKwpUofW9KnTF6Rk3jJpDKH9_lhnkL1fIg-2tWj-EFw4h8m05fRc761H9kZMipzQxgThhAiEI7ty
+yYAWSrVuipgOncdFNwLqUnkNEh-iIgtA8Zg3IMDU0AhcsRe-JTEJdFHfOOjd6r-prf7wu4kz9-JT3tqcsn0GN23_exF9xUVc9oBdm6y-CH29jEwyHGh-NtJV
+Mpivzafx6SNRjaag75vsrgq99Ke_MXUcr_zRnCnXWxx7RK2B51TA70DXV59X185TlyAzy98c44Fyj8BmsvMvobrV_M-VK7Go-fDPGeTvfWJOgzwv5Tqva-K5
+rPuZ41SBbxFPysfzajY9D_OrsrzNrTsw6AN7MEQexNZR3-diOXlgVIpmlWPV7HeofjtMGsSYp39g3kYETaNWPXyga1f6iyRlrV1dNi1Bg0Wocekj-t9Mcfzy
+JgW42v-SZDk4vTI3zhQmLrMo7GN52kEfklfKhlVAF9QjNunMH7VXaebWS3iUk8NUPfp2MkksG5gdoO9eIstn8Y6XNMK0UqpAROUkMj0NVxH0dGqf2hPBH_v_
+s_8tsz-pOA-jeAKQjt8KHP1zxZpt3Qp3H_d4iCjhoU4lrvl5MkCbDrlmX_xAR0X6ge8aVSXwyeQFUEikUwcZxDSCb6weSiOZYAi8-SJYcKWwC4fSRHifQemu
+wPg27UAV1Vt11oC8ZaAlI087Csrl8IzZocNWNC53ML6eh6vTkx1z_CUp_xa8SqraMPyGS2IY8uqZLVWpCWyBo0kAY7KAYWv73H99nVS0NljeUvYyfMvQ_i1w
+P0exlTZnq20m7F1x2N_KSCg_gz9L1thNttdEeIc80BEgDQmWYRR0CKhSxliIXWS2W5-RhBdI2QzkRlm9eSUn5168EVmO57bLhgNsl8aVkbiiAsqV9ouDccGd
+tTaC_-krDNvthB2CU4QuyYf3g71HP0GCIJr1fRnY9pLNJs7Gv2BCDnB6HTcrhJ2Qstu0OsopDegU4ko9QN2v8S-13hLjOzqHOgGEOeaWnLTbuigklAH6gfW-
+Wbferqo5Ih7w-Ew65X9sObDdawZmOV3laiUv7jU2BeDaXg7W-91dAvmbhfRyOVKuFCJ3raBsQEYgTJZ7vLvvSYdBn9CDe_jCSd2Q7VAO8-0MrZUPU_Qq1-dR
+nOATzV46s6CDOI1uVbYz9GbmB5aepesosxvnYaJh30mu2hR6Xa00R4dmayk6qOP3f6T9THCASS39i6Lo5r9CCVtEo4aUgzMDiSKV6Ql9kSkHFtJV_0-hIcGT
+sbIe9z3wDPjHJfOiQWnCKlvIRSJLJFx0lH93DjjrlnUZPOhBmnYZa4pOM5gJNKc08n8TvU60N8r7N7LruLTHbd9mcRSvkhXn0ZsWAL6RvfP-9-8oXP0l8AnX
+CRWYchShIDlbh0JPla0cUfTAQBeloOA1QidW-fuzMr0W0aFHqcqT6ehfKSpAv51RkceMg3BVbEoFTgguF69nvHS6QrY8kbqTUMiZ6Yfw4GpkgeeAUsJsSc6u
+hXVeCI8-uejVUCXb_CwezTsc0N6GD5Hnnmg1JQ6TbZPwPkrG8bfdK8zbAwQONmAYr7mGO1oD0HDNLWXc4TQXv8bn1Evg9onKiY7kD_QShpRAdGhTTMU_q0GM
+O1zwS9q4NO7b6YUuxW0EhhIWIe6Bgb9Zr_Kbs_qzu4yxpHtojkheukE4xqtepKeLp3-0ZaOgUkHj0J2kVpYsswNISZ5UME54hy8w-zNDjpg_LLkTa-DoDCf2
+S-qWH1vY_o6YEVgvoSxbYR6qMKZAPtewvuOGugMAfP75j7x__wqQZK2xrAioF-GIWKFxz8jXSnqdI1IcJejGVyK_rrcHt4BMU5DKhsh9Pa-9i4zNDDHUViBQ
+g4yvcIOU5F6iR1H1CKvvSiEAD-EsDdGqrcTjQmqsxIANQHPpD7LSBIBKs8mYExpl__sJF_ya6aXV10VbvKsoG2T2o4R485SuVoWcrtcrwBonzUU7XEVQOp2R
+Dngoiq9R224E5qrmfrPyewwL3H21HAVPnLjXjHi0pV5ERNvx1zAu7qsyQrUram32k955FfEI7chB0b5zhI-YJsFublJnCr0bs5nO1sl0sQ6GibgXSXfeJnRH
+5zNeQMOmkIy5AdARj5MMzN8vi1n59O7qASGBmPBW6BG87ghOgKkEllnJU2yG926q9R7_mKO1drAKcpv4JpKRPvWEz6S4cnsn2gBXXrgng82jv7PYkK1_twjF
+qzTetnxwDGCathiSzOnbub1s0fbWDfQsh30916ZcTSIhVejGBcdx37I4waEESBhL-FoUIuRK5AGDwHZuVw8Tk-1eboo3CR4cGr5iJUuszwr5bz4rDeJSkwps
+H9LQPXx5n78jNnfPHghDQ9SPJto--o-vA1aNdjIz3Zh8yQMxnlB5tIj5chrd8kAp1Vz6mZxbYGdVveYbvsV97U8K4wkaTgBrlXrq6DcmJehFZxNdUBqH0bo7
+hGNjR-Lzh1zVceom1jbNDwygEc2sXTxEgCIC5RtlvK--AhDEX6r7bU8JZruMmVkL8VCdcBTfXxnKPNHqWgDPwA29bvsnIk3KK25RgTKpKnKxhgBtC4Qrq0fW
+bGwCdfQ1c5k8CD7vPhitM9_IuhTk7ZUic40gg58pv6sNLOFOKQEYYi0qnCBJRlNdCFtYjH8ScruhedLrhQq6Mk5_Qm6sGOZEJRZKJwHZ44O0b6oeDXBiWtxw
+S5kBME0FSE9jkQjceIrk3VljzY4JDrEUtyq5DjQ0Y92M5aU3ER92UTpAHqIFRokrRURImcYEGYs12-sM2LfEZnYxvhgeEJe5aYmlLal1H5M1ClkykDZPGoNT
+LBHIXbWgYhK7mdql5rE1GLuKFXL9-v0idOHNNolzFbAEhvNe1HotW9dS7HYMkb6pohr5GC83UvhYbuevKdwomDnI-9JHuQizD7ed2SR95AVZZmE4p74aBsei
+8Yl8kcZYlUTUHwbUdPn1hm1OeuUapTDoo6rKxEQboONSkOFEN0IMSJTRqERPz3pwcVHse6g1nv8HGcfdQC4RyKsrOzkxtmqHO-AQWwF2btMnwoCu2ItTWsPd
+61rM9U4hmoiKbuZdszSFpukq-hZKx0IKJpEhIFQgKQa3pnlWbTDLzxzXK9jmDPailz-Qj1ZaIjr7G83Bib6KwPyUuNbFaRStwrTS3Z8POB0quu3Td8Q7nBVt
+dUa-eDIbpPRiVKDwSan8lkkl8bDlvHdNzKCSSnZLmj914JIa6e36Fxr6UFuxqoJh_T6ME2-SOZYkkwr2gLYU5XdpxK9iRCvF5gvgyzBEAA7C5GMfz6DQowDv
+J3fKhV-ucw3-wvN63TSUTskxcxgAK7nK6EtUZlKJhvpXXGJ2sV1Ho4CbvLBZ5Z2MlNSEXbcOElVLyZpEmRcU4C0L2qhzH2tTNwEPvJxLNX0I_f2olzxzLWfb
+ZtVLxMtcsd2LjKkhirVKiiKORwOXI6ZziYiZH4W2X5d_GvY7l9-HUDdfL8CGkr8-yrifpx2YfhooEU31GPPA4xReGhoBLTlzhpeUCmjaHwKXSV1QaDtf9-En
+4WbKIXFmZ_8_tYAiYI9ARdWzF7zdHaBV38ESQLb9md4HY_oZTXKv_rCDILZGNU2GGXOCdK5AMm83kQvQ-TF4bUPbjy9yuh7PMUKqcwB6Q9UsY-1VCEgmuhKO
+DHByiHVWa6bIBohPt3MdyUIF-mZsOqJLEGNWbZaScm2sVyRmJgazl5FFzC9Gc2hBx9i7Vzz4fTTmPo_EWi3pMMG96U2dgd7tZn_uqj-gus5Hw8JaJwBLWlps
+CgWCwy92lu13maOoyB300FDsQjx3NCJ_M9iNzvyzapAdqyqEzabNcTdWrbgB6Y7QbJFjz4AdzLBVXGQR6zUerb4TCL6G-UNJPUUr1HxRM92ybwzvxNMlIXGX
+_SVrOSd7tmf4QcPISviBF-zIfFXSJqt46Slb6Ri6G1cKiULqcaS11e_IciOrUEvr0dGOeVyhque3Lubt1Q5kzNnnJnObrpi_QvhDwfSrS7n1bmt-Ita3_sW3
+0Ky2zzqAyKDStRabHzxKPFB8BupVeq7_FgQb-IDRkggDe5PG-ybhg1QMSYNlsGNVLFaVbwTKiVrMN49xxGvmk-FS2fT8A88YLjpXRqdr-bQ1LOHZQpJvYFa-
+Qo40rVculOr3uEeJKb2rn7GvCum6Qd9FDz_6ujQlp5Js7T77edkhzmIdXMLX-ul5PIn3XkGtCyV29M6wufcb15qNeq0JN2iHxzNW2OolMwv1ft9gw6INKyOM
+Mxw_oPC-HbQzgDRWMhMp7e1xJQskxQSPoflxd9CcWLIsksYe40j5pX6u-VEUMVQL9ft-osPAkVRml8LIMTjMN4HlCns4KQhZo1tPdAaW_-U9JBJWICokOgY_
+-m_IDqESRGlneEenIe7CISZU1RmAsmRlWMFFo0fvwruhst_-bZ-NorkpStcx5Pq_mRI_t4yZ1UqzkdHer586Ledx34WqhH76f5aLuVxkYFx_Lmj6Bz4BGkUe
+V8kswABRL9d6aPM_4jjk2GYy6nIlLnNmzSn34FoO9EiloH_FmlcbplFZazIIX-lQ_dCGrDoaBq3kyHTdnmNIHC-0Q-4230cvNApV7gpRXTEIYcm4NmMz8vrD
+UfWb8jawo9tv-icHwZ_0FGDQ0di8bBCx1rl1ye9wX-0DOjrZ1PZGb6aPhkHiaiPJ4aol-oPRYVBofp5KTU6Bz88axfeyk9Rj1QSVRdsnrzYpwh3ctno5LB7U
+hgAjy1UkjRcmIs8E7QKM36cpfSfejSxJimIhlYrJ8Yn-4LsJmgeVndoYe_DhCuf7HHM-dJ5dyGVNc2J7X4G8bUt4blv0zqqlt910eLtd6uEUo2x3TUqM9tig
+hFkgefKXGDZhiFBjfMWdLccd1l5yKx5QHbjuEqAzQqfc9ZMQIOPC7kyCbcBsVbK_-Kl_naHOLWLjaI_6EAN5K1gw2po4Qw1F5NH6QBs4ILKOdYXr3kajgdeX
+OtFnUpnmnWKjjCUGzZjTFOj6MLDYGVC8sFC5for95O52MDzKEAnV938_eLaard2RB_5_VlIASh7fI5Hea8G_60C_VeggMK57ZQU6QDoPf0-jm_DN0CVfMxzB
+bLnLFq_PFGQJFcBHbUvj0dVw8IbRehtHjY_7mvVIwVrCh4J0Zwa-bedTAPRHrW7bnULV5xbjNRaJrZ4ID5oXpTFtNUnl1MqqZ_j7j9HnupMybU_F4jt5Tsnm
+jkwIrSA130qtncJ-fUa6HqkHANXBRGmMU4Zx-zAbS0Q8ok5d5fOdCjiy2B6ehYWxcoLj-K8hMy3wJtmcRIWPCFh8sR53_ko8sNOFJuM80D_sJ8yKihG37Uji
+KTtB84zziI2CqPT6hs2Lfm1NLQFeDy0NAUBevTm14ugM9IPZI_-7G9lMKVeQ4xQdnY7pA6lfvP7ndEBk3GrMP8WD36BLKDpc4tptTsbd8C1vJS8_xVDS8Sby
+q4c1TZmzMyrFlYDwRJ8S-arM9eTnYQhrmVvm9aV1lDhobkvmN68WBsa_SrB6ZVYom-X0xAFDuy99l3vn4UVISxejpdCmDN4gUNECOCXBbAyfGxWkgsiA5BfB
+1t1bjcQN-YBdPMXvS-LhMNwEdlau8ApYJ1PekiQB9GLGZEKEHQh7UIRGnVyw0m_4JCM5mjx_ghipGoa11_20NsdC7xdxAsMkdngQzH8e6xylbFrh3S1uEhVy
+jDFtHb_zIQkz6AGKJhrv4tUNdLzTpxQSgAs-rGCaktFIAbRHVpRGEKYR_Ize77wrQSW1td-3kjdpgpimy4ywDPrqS4BFU7rQxXfvgEz5PUkpX70QcgVS9gc7
+vbXg_HmCF5tefWFNh0chfgUaCYh09pXbf5VIL2nmzrAqxe7M2_Pd5d-po4rrwT9PJhKClCehEfTokVL1MLwHOcuTgEk2JPmPYW0-0LbC55tXoLJQ5W4z5HFX
+OwYkbuGNdlMWN9PO7MK1W2mMOO8hlbsNNWpf3tSTqoHj89ZwmbjDAO26i_4BPitKfYBtJx1cRMgq0Zb19b79HcBeZuISv-ElNGM5WTSMrypAskyoHyY_4nZ0
+2KTN3ScoRTwDl8DIEG7xjxlgwfARqloG5JL14rl5rTed8jdITGbSu9eKqEqNke5YiLYv6PMYcwanvttPaneBj247kdO7bVsj7mcU6vU6M6w9o8OHrMuJ9PmK
+QsfKr2pMa_NJW_5l1hwoA9nsI2oAzAouyTmqUMV2dfMUjjKFkcdpNPWxnFk1YOTwd4nVWufTPlMYZWNeLLX94DOy_SJG9y6AUa-PhhrmGCA0ajcYEXqEBotT
+nNIqxTN9_ye1irJPmx0yH_tf1aJr14D6xkSi34bzJuwnhfsQiBBPU7rZ0seiUXTrE9DBHNjDSL3XEIZR7CWps6MvX9KIgCxjPJbfzNar54trpCrDIbin6GjA
+2KvBNWfvvAKPdVvOambJK5AFD1DIxyo0VVox4By_HrJMQWfxqUWxiZ9vcqQgNW9Eg3w0Rb4TnrSkswgoP983z8PcxYCRR4zDRQ1sXX3Znc7NKwhNIqq1fEIG
+TYIC7KgKLJVt1gSE7QQX_v7bYHAQutzFNijyYB7ButUF9CrefgI8tGsptv2AWJwNXJxu2qrw7ZzQd-UYW_LKpHaNtBgIovD_e6GOkFmM6KaymU4sv_8iJsnd
+e-xAhDN6Yx-hrAiR76SoCkhiQeWNyCYNvQgXMXjaJGLQHIh21tbRFwXK9AkdwSsTjBAMjxGJYKUNqR5fWz4LJFGKQjh0V1QUlg_MKpY5VXfHH7C6-s_BGGZq
+w9OODEHhD89jDaYd-Jlpw1sQB_vE8adKgm_weg8mzCWJoJMXSxQVUOjauDXuTJFPGNE5XgPJuisnCUFaJMVSNeloMBIACaTqHiL33z9qXuq9z67cOXxbAehr
+oC0_gG7h4VOD9Ojh0rKycZhNc08IUq5-0h5VSHBZeo5X1muH7SXYmjqI_NJqX1xWXiXYtUhVm0_SrHNpR7NTj3kJPIAGDwYRy8MHItUrNOm9wNKKm9WOoVt8
+D6LX6grm_vmwf9kTazffnEutYpJgACAJBbXii6vnzdTsz6r_68Odnx-mCrQ6pHqju4jvjLx3STqQgfYPEOtVMo-LtgDJnr9wmMLW6obx5yX6qIINQ6BcT0iB
+VXuwvLLosRwnnHuwTbw4bQriDmUYkUkIpH4jWh2Evjy4w2tLVbbIQuhDm9Nu_Th5-eu7jGZgvw2Tk9zoaskdg17cd9IpvpoFhOZWJFrh9NOzohagxpKRm8Hi
+0k_l9mEvKwpWLFkT6oDtVxiTsFsE3yj8_iXdNOANK84UIj0j-1YX9fxyRDPcdrxJFMwLES-M8AnmDGmJp-fhpwIeBozixpCWjg5yqjY8X4XH1ZiVI13kI_Wk
+T_akObeNPfnDfPKLdFksS-4y8Z_jvsxz3Z3NJWlw5UEppv0f_43THHmim8aPK2h1ywNXXWQFDK1Uqf5CY68nJRkA51GSYi56ibQnQJ-eSTpucRQTD0esItkI
+zxjgQSc3OcrmhruZymNIviGe4GO-WGOjZoxBxEuQ5wGhA8L4Qo-zkJBk5FfY4J4lwEH-kyRKBwvtn5h_dwamzKlM7WEzfyFFZTbW_SV0f0bNgH_QME01JYRO
+s8MwGTV_sENuCTG4TfcIQdMwLk408N2cABueAt18UUBiVQHFtBK5qsYdjobEYtnGCXdoji2pyGORkt0YvJZd3QhyvuMN5f2ybLnVcr0bgUenAOIGPdJ8Lpj8
+haMB1vQwMupYWHRxUiGPlDX1qvVLs0amRnzJDuFp5wnC_9mHs53tVQ1y2f_TLZjZrNEHRM2bDNrNllmAFRYFNAsWf1_DG88gnsQuMAMSp4FEo1Fi6MLbPsWx
+jd1Q8IkHSJTywjj89I7AeBH7uRLan0s3SKS39v81NwbX7e5bgunOuJB2V_kE-ljPgXlCSdwGJnAP150nQojEv0es0fMvLd3VEeFOq1EBzdFfW7YwHQy6BVQD
+E2nj__5Z_ja_Bu-BKSKINfYhKiOHuTdFbI3uv7dqh2cVXyA3djQEboCj7alEIEvrBvvzaSyFw_lSam5ou4yX_9VCHhhQl0mvSQg1AbxMvd0toLmk3HCUC-Zi
+XFzARU3NiLL-HLjypN8DztQSSZBKYl-ZuxtHT1lMD0IgA1pBxGxBsEQMyX8A20MVVXJQ9WfDRQ3I4nfrh_uvecznQGVH3J5sNaw3HqifK--IwBhhmYvInnbQ
+FruxHtifGp7JvJ_YuslX8lePvQLJxuAhGyjdvcrRfyRS2WGwIGipRQuo7Kt1qStexrJQ0owXLjfhmiZbAhawiIn17Lh7MCErL7cPqiOimiM8B0ob7-J_ipzh
+Pvj3dAP3FFriVCjNL8nf-zeV1qu_i5hdxngxEm7wBBnel4ItsVU4gR0vCs-OKKIY2tyW1tHmnREAM_EjB0evZRRzhZpOKbWPEHOKv1cPXG7jsC9Z-JEomvnH
+rTdCpCvTQI95HxN-tCMl2I7FnD1zi2_SCj3KQqgWTeVIZHpTuhV-JzLbKi9XA0ZqX_61mpKKZgaHKvnsVzBuG6AMuZHrbHnqAmiqh8l14qj483Pf6zkpKmsk
+VI_FWjXvtiLAq38mZHh4tutCSde3rEMIgINoXD6dkLdFwPZonm9vX8OD6JpRBe5goYbY7FlDc2ler5RGwy_X69e3UfCE2J6b8kvV6JXQGOOn7akQoXrzNRn1
+t2JRSan0F7a9jgdl8H_L94y-6knqocCbHrcRt3ECXRNRW5hP6A9P-v7K6XowcnJryqacbCpGuY81TrAsrfgM-YrWlV_4arSVWR3ruwDtWJwO687ygMgFNEou
+rfar5Nxfy8RfkDVHU-FioHeuiV3Rq2GBfr75gWHAlz4Y4UN1ZbemPS3h8yIvNV8npPxTYKQVEYEwQ4kQaSOMPq52gbLyfYHHoFYLcC7jURYoViDrGPtqWciH
+O74nTElNQk1HnU_-HfNCCELd6cYfiJ5PqhpOTXtjVpda6AMUS8V7WpAi--vHdQIscsDmtBWICLhUzNVt3VfFa8fMOjQlkE8iz43fCsWwq0lOkY-c7xKbGMs1
+mpAJenc2SsFyIwiFAunBT3J_fkGxC28hyED0e0Sqz5MtIJd7PYhKxoNODSHqFw50shlEpkiHDvs9CW0Nl9PBHVyVAin4jL86JIyrVKjcp1389zE90r4W5FoK
+V8CvcHqw6ryW1T-CBL3n_Gk6dZPLcW-oyYXj7Wqsh_g2fOWvKKK7axxE6SG66MJ9m-VuvNgWUqpaSZM7i7NLoYpUWKLPrG85Iumn2qRtWAetOBfFPXX7tf-_
+Hgb-bYJnnG3-0KhQKmO8eWHhhMxOtXqGFzvBvR2c38IisilrGv8AZh3FUgzB3ix7KYY9cXOBg18VBlohq89RMn0_8CAAJqTKzemeh2z958mVnG-5ucrMNQhE
+238LmYGr8yfVzyiFH480T22I7gSo5w3tdrm41xTCBI9WhW72klzNhAqO7wY8i5uJujOGlCEln2iJvfPAt402ACyI_WHZbZ7PWIGdA0FAhqjNwvjq2f2bUBxZ
+XMrHyGJZbL3GQ-ab-QR4DycMQSNtuLZ9ei6-Q03IQr9JRlDg42MVbkDWxzB0XSWRtzVkH81v6nwkhkWVGlIVjTkUphkNKKF31u-MxK3OGpaue8vzGCdlamWN
+cKBeXqijGvfNj4tSvuw5HfnP9M0naebVi9pDitgLaPDd2f3tyb9qtXXbIhaTpoqbqzhbdXqDShk-tBDH5OwZPiTpVBCcv_9qrwxSqnyqDLFZU5CREMERbDej
+psA-If2CM_0_QqP0W4CBQKp5Aa05kTGTb8PGwsN5Y5gZnEXWNKijDm6aqJjfmBHyTHvYkKySEeoFZq3SJVYWqVclJlTbhICm5uY8Mc3u_V-d5q9prlkg7NQ6
+HtiMEP9ONvAJmgGnCfRy7xzMVleyGiltFjIVn0epwruQ5IK9jbrpjLVbq4d3YoP7e_wxogUIDDyO1DbFD-AQLGS4BwEsTkPA0dPb2N7JWMsI1_8vrvX2Fpce
+rydiGyyRg38fDMcvRTqF8LWJ7JZs2sYWGNC6VP2FRFexu7fQ9bqAhspZC2mLtlHG7AP7vxvn8zJAHQ0yfzTpLSsfRLMzr0e-5M1izC0v6dbQv1EQ60-jGGy0
+WkrpJy8SrbyqxtdwR08n3mXn6kOgWSxaVwRF-SYPOiKmJhdvtFvfJm-OHmWy9TU1fIIVt0MS7rhna8mXJRAdyZsih9yUcZ8snpMxMxIrStH428lCmZeGx2da
+6icHsMEoS9_ukwSLVcLE_e9mAk9VHnjTljCAuaIunlRO31ZuKDeHYQ7E1YBiTZcbYN8twVI1o9EG_WQgTPUTM0reSarsTx8ng3h4tA7mfQdAY7iYboZvTb5_
+gKhfQkPDJPzwz2JuiMT5eWFwbA6VsGACh3XgLsJ4oQgvpm88Cv-xHr-8Wocz6rHV8Fmc8NGZi41IwTwSFDxElNJGybGURhycKPHUo1xkRZWUBg-KjQKJgm0I
+C_hUstHYZYU8S7zZdHAIW2YUkq5EtkzNaS6K2gE-_NFAIcywlX-38U3iyzuY1gt_Ex0x7CHHTxNQkxtaspBlvK3W0vSsi1eDcL2A-bKMbtKYQvB0Z0lditrd
+Np_FkL8VbQYUaUkIC1y-yIZ4-0MBKJF_XwSVS7rJMZHgdbNFvpvTRdK7qj0uddKIYRtRmVmidcc0em7Iso2BDU7VZDiqRb7aH6uGCUGh7lDIj4wopyUiNNVx
+VLGBvr-4KyI9OzIkzhjoJhvYl8h91vV8kRG1FDyJVhTax70yLvmII_0tA68c4FK9GDOZMQBd4HcXHQumb8CflZ-jqPYHfxhXWA-LfvNrETjS_MVv35vzbaLO
+AzTDCc8L9YPd4TCVz1wYZN20MhziTVk_nzuYTqAgOQVMXP61Lj8cov_k4EkCCyW_ZthbCZjR48UJ0cEAfrfPyLH0GYH5pdVlMxBSEHsX6rkzKcHPFSpjXB6n
+8qSj69j9YvIjhYulBXDJW6T5b2EpZwDwU_vRhAiBWsAG4G_C6VsfkUG4nfCEMFXddClOewj4aNMWguKUO2B3G47QeWrX6j5nzZU7slkAomgLG7sQUjpdaAJL
+jqxt4x5bAuJjQW3gIz28yDEoU0zeP2VMfFTBBww1LiO6gzOPtZDmUI_eEL1ox9b-sBFFReuxDrFj_v0hEwqV09oO4ZMyskfTL-6IQy_fxR1sRDIksD24FlHy
+QaTzUxBGU-aMT2yjf3MG_2QMsrZPN4tzwGpUcd-gZRVsY8IqTmKKn_q-xerPjR3fgO1dLbKKSPbbb4z88TQ6ssGT81cX9CZ5mw8V513mosoac4a8Ii4G3aj8
+QqLRyAU_52TcLRIE1DZZlGX-6WZ-y8k1fLktNSqrn8ACNGRY-4L96h1cIISKRW9_W6S9mqs-3i6CoOQeHk1WLWWnTjeWCwfD6X8xYepgixykobprJbBH3DJ7
+xNz0fxiAtr_SwvjnL1DqC7dX1-iPDPX-gBBufRg5_SIOxrScNSQnXB0NYLBmPcdWLXEHIMnkDmlvsMh8yw2_eJ7PD23gHxdqX6DayZnp9ZMyYbomByRVidGx
+Hm6Bht-_YhG6Nu6Z0GTdjJEDfRySIquyqMvBcyC3iRd7AgIPft0UlqATM7EWjGKKeFZC62nBw0M1gm2Z5_XEv24OmNVbtTuQs4EUY_I-l2t_ndseIgPXz2_9
+8E8vG6wiO9CkBRoE2TtUNlZl5ql_uQ9TZYFlWbRx0oucU1gxDe2x3QvwHfjTFy_nNx9uUve_pAIkGN0-1vEwmxJ7NnBf0f6bkrx25I-Yk4kldQFj-224UdhI
+tlbqOAeqDbjjgnRbrFyeKBxF-A_gVSJYZz23gWjyju3mAoEAJkbX0XN9i6-QE9OSh9hkse2ilxtq7LGSR_g10eltI8h29aQcz1s9eqYw_zAFWxHeugwzTyN0
+A6Syzm-a0iRErayCoSWoKhVxBhI1-DJygS438Sfz7G8G-W5oho7ZF7HWwlsNUleAQ3el-_ASAmaLVB2YLEftuWXfGHO-86ko1Vf5iY8ZXn5s_XRxjLYIU7i4
+PsDBHVuFQ2QrX2lDz-GFxzAWLPpBcQlV3lSxdNS58-Jdd9i1UpfO-nBs55epPfJgN5d504wpC0H1oc9P8Ynui7ju4iLsGy1dvxGRs5-LZvpaw7xhysWym283
+JcaGxxJTO2IryDjypa5r5kDPnNWIAuOAjSJDQ5Xy_KwcKz1i8b-3jKSUgjOpD4XshnxaZgosD5Rft71eOLxe_vB7W2W3JL6koBY8c_4es9YfoNKnJ-tM0URz
+6optkRwtYaHWS_IA79kTNiV25hDh-d1B_akUgad84_HyX1CYdgLbLmPxvqQQKmpkcEx-EincC64ncPw6MLTfZgdxzY8qxduxL6eX4lYtkyAsHyGOgq7q4i1g
+yuhQafBbBV2jWcIvK7Uo1bcke0A45gzTNQQqaDxj97lVVQjfIvhWfBBU-OnCiaqKNCWo4_KlssTkEjutw7l0sR25CjyOEHzD_MS31Q7tCEzQ2fX3fnGzZNfe
+0KFoSQxpNl4tW3-2DwVRfZHnjil-lr4u77iYHENy3ir5vlYifYWrAcEHiHavT0HitlcCSdpT5b4ibHs4-r6WjNVWrvAbFTr9NikSta7rXYwulXKzXA31UMOB
+gOMSuQLtUw0T6lsa5l2CYnPLp-4jiuz4-NlWFkZVi8RvmLnXnasYxdv270OSpKdk06oU8xIvnPllKSxJh3rTlT_Phpl99Gmakt66O15yROpNNwgp-moFCwE4
+YrqkWaqUI43FRQxPQuv3ce_XagZ8wuORt6CjHVbtIfdT-fZZmrmrcTX2h3Liidoc44f_aecwj7DMQltPHuMmLx6ZBUq4bC1WyztTgyT3uD3KCMnFXRPlVQFf
+rFrLlTqjuiGmqYE-rbs1PprPwU0Ln_Mp29FGCF3LqO7eJ6hq2znYai5R-VxyIHg69EMe3m7vmWnKkkfpReLz4wcwMJEVtIuR__xmS2YbDPCKJLrJAgseWfa1
+_kCindrskgetyzTR889UMjYeh-S3RKXsXmwJxEp556cqt09zXWDXgNwLcgdzBW8J8Ek5ZY5I_HCjLrbTH_kCGTAnMtV2cllvzAIzv-vHT2sKTH76X7cv4PJ7
+dEawYCSog5pqvqrKz3FXpz-dSoeksJQtr12CRh6ojPpF7pypiNX81QoPqZkVvhAhMazA7ogj7cfdfhavd9qVkiD4BsWPVSqYxrrrbVl8MQe-hUBb3RMuVRDC
+ZUxjkjTHw7bxxxxe2cHfn8AR2h3fAw8PkRPvemTz8TY__UrwTVVAJFv9VrRDdcQ4vNVnE8FlpIZLONpv7vHfQFLXpclGvMAAzXKSmk5EC0My3p0K-71JQYCb
+cykk3FVnV9vqciJ5Sy-tY-orCqDbk4vDLXEEJ3ZUSK7OUlyEboE9AO1_aYM_cbjETysK62KR3H9-J0j1LLanShKIAIWvIP0m1IGsyrLUvp4sqm9M5g09LQaD
+_NV8d0CTKNEwy-Y63CQWddl1FcjvMUEZ3wnvNPu-lC0FOym-l-0EpvHAqVxAGOJpFr328Sd9nFTV_3RpnaE8K7iKCJ32SaEZpigTptM_AxnpsYfSTPJsHp4d
+vQD2EAqmprJrqyQhFlEjTkgU_ssa4mpM-op0ZrvXRCaKx52s9oyjWbL64WQz5hX4RU4Gh7vXNjyLjlyZfoyhlZ2zct2LsJwMSlD7I4yNIuzMC0jLaRk8gzOv
+VUqbmDz5S0g2zO57PjmRTIa6I6eSxUlCbDhN2fbW0cxahBFhYfoWStJ1FsEi4kRXIxDl2O3EiKScr-sUEEZxbhQMas7i3z-MD6xuQ5AZJE6L9R_dPvLyFMhS
+9SZTtCNKM19nhE6KnKkf4nHxERZDU6GoQexseqecPZfruV187ROezMXZZPVqwGnBk8TC7gvql1-PvLCsZsySds6QvDIJhNBkhePlCge8ZfpzAqooI0fdoJ4V
+I5fWzotU6G7hVG0TL55KXgq-pgfSFGWrXqgh8GEVHpaaA5_srkBb4Irirc-ex7LqzHqA0UpWc70tXeYrF8biEJ6WgpPDK5HFa8ro8PEhYtWW82v744sW1htg
+OZ83ObGQ1iwzpsXjN_Mo3WYCuNZ8Ab_hdlIN6pOPHk2neB66HrzX2m9hn8iagXTI6qiMGHKVp1tTR1M0RPPzW1I8ogAiEa-dYRWN4SoZpfNbAD6ie1MQTgs0
+kkdy4gfbwcID8NBphhvW4Z-b57KBR6NeHSgNhzml5Cce2Amz4-VXAejfpUxkjY-7KLV3kwXDPFkpPSJBuYko-HkU2rcs3BBdwsWjV0U_kQlUO2ThohJjY_cQ
+C_J2svIHG0q7FcsKBFAJRdnzboZV8rxXmrY6E4y9ACykSMQBtABx5iEAL3kw6BIcj30YaKtd2BhJrq7Ur-WMRLkxTDJzkGxjGG3QQay5PpJdm-Yb5jzktzJJ
+xyHlM2CeAFFiTXlArfpd-GbIHC6J1mLmy1r-Cswjc3VIEkcNavQ5T29R2HbYmmB0WZgy8t8HlylacwUODEcf6AIMV6yjjocp4Ss_876zqIUTBsCXOBSlz1KR
+yHzZ9TWyxXkQeh0GNs4TGl362fRLpxhR-w0wsv3Y1JUSvFYYsBV4ZLSztaX2JDFKjhNgqxZOo_hIdUWlYG2SHhfVNFZUVV9s_7sHtXgZF7HH9y7Kw8l7Fkx_
+bJcidM6MKA3Cq6ZUU7vBpyrMs1GU8HQU37glMV-8S_aFvA-oUauuce4TYVd0pTWdXwZTfoyl59QNHQdBg3qkNIRakKxIX3CEkM5SZASdShpTJViBduelbaW9
+Keya7QSFXbVaQRGhVdPsXjwy0c9kMcQr1wnYDQ7RWar7F1NtElQa0djgt2RZM7aNW2YVffP3Tp3ah_pcYDgzqzh2An2BeTsKAvRoFTBBtDa_rZVTWtkM-13t
+SOb80-j9W64_CN3h5LCWtYCbZhDwdnToZwg8rNpQi9An8LAtM9LBjErUPPQj60qS4b7p6v7-A3dQM6dhurORrR1-xDST024Aid0UxDOgczdGVKVJgvPYOWLt
+ZWHrQtHj4sRcBS2V_bJIjsaU_fuoDFfAdA2Oj4EfNnPcTCFsV24matNRmjzhyiLd-nZKUYea9AQr6trbL6MlyAVvKV6SLxXEzlYtG6PcOm4td4WqYzzA92mu
+rFBiBhKRU6pzpC2KwPiUIrW6QB54_HRLq-HT6Xq0JfiUSGFPq67Pqo3FSHMnOMtqkxKtnoYJz4eP6kc3FKUsIvhHz27CiRCxX7kG-UGDu3Y-8ay7F8Jj-qva
+TzuOMPuXYamkrNoP_9fszwJX83e_V4oKQFQykKiz_ssdp5rWARezMeiM1kHKNn9ZmwjX7hfX2YrWe4KlYhgHOX_9EbyT0nP759UjBhKmNcgbyfI6oWJq-a6t
+sLI6pZ4szms78PbFq5D-9wkZm3frtkZds1fzUJMVWqrs_NXWBhahB7sRT-IB_wSU93R6reU8McFkPTNfF-UcpJTn_PgvD_5BqXNlQeR7UVyPCMdV9_QuDZ6n
+8_-GVkwb_Iogw4LcdG1-f11Yk-PY9-e0UUBwsouekUJojWgQwJNReKVhe9S8K_tsjwHxp0JKdZVZexr5IfUp7YoNYXQHpDOP5-Suy8FTNO4oVpLGLMLB4xlx
+P5XZi0nje_5S0LMD7ghO2DVu4cNPey6FOc_v1A7Y00s6GIUQDjfliONivvmV_78RREOBO1wW2sQO0O45C527Gu-di7PFqgXcrPnojDIiTJGhnn_WWW90MhmC
+IZ0g7EVV1CYOJ_kIrNsNHQH93mn-5lJGdtZLYZxmdM3WnZey90nzMDjPQ2TNnXx9510h5I74e70w0xQ7EXABDzK8SSAQKrX74MMO_CZFOi6qURfdwAcW42Pi
+efs3p_AvOXHGoHpE7hLXdYEWmp-F8UVz90tBCZY3a6Ix713M_hSaonqMsUiGoOSFA-C7uWO_lOVXHwInkkSqP08NS639um9ookATWUDcGubsYJliBhtaH62O
+0Ulql0Qo5eOptF3aGlRpVRwZTzVm4agf-ewT6tpybaKKJlR57xd6H_fCdyCLxTeURtejWwWjFHewPA2hWbCPsTGD62HsOMJeqsKcu8pi9_04EzUrfoYsHjNC
+CUiwTrt3n7RJNCLMJKoMQmt_ZwedS27lojDtAbk1Hsx6PQyBn8ufOcC4KD382eQ94tfj4D7bYru5_W0NduN_WCEmcLGvxFEZ0eKlThOcbrdfmFxP0IVJlC-j
+x2WGR750TEFIUdKq-JsxVFx_tRPwZTL8_mD-V_rjk7b1nWy3vWxW_HZEXfb13KckwTZ2k-2y3t956nwPDM0ibeAaAobecTS4Fgfsy_z-HCtzyQ2kZEDLg01H
+-2oAxl0zX-c0YtCf8w0nrmNasEZBXmUYc-FnwkbN3ipSVnkjWgLxXEv0SGBy-NMQvhkGcoCPMzZULCGJRcNQ4DyboZgQdyO6JMn4Vk15WKsyEE66H9P3cQeG
+bgtoKQfJN-W5WVlqZHFsI-NmwUVjaGZ6xdAMKbhRmmVeYNBaSQnnI7YFDWeptCX9_OCImx4ZGujRaMq191wtvrjPO5HQoptM98RhjMlGsWEGm9HPX5MUooW-
+VQkCIBWKrQ5c3XuQWvWgnLV3UIvM2C630Py99vpRFhT8xd4rbG1q5sIh3ruXJ7Grdik5yvCveH3YblW_CGSyfKPwooJOHDS6sRwm-u-6K8P4OXYXqclHrahe
+oH9GJt75NYuYuLNkzOphwNiXCfJu84yt7hKxAx3fP9m1Il0NGv6Iy6U1xVAcyfqkBbcCZhK_PoqbN43h6m-p25s6OPXQRAUKm_jXHpoatKj-l0UQSIzbJSWL
+tkoj8sPAYpkzNlUY4ex5Sl1f_cP7xex5Ck92IhaPu_ret8pB_jxDphD7FPlim0rbdfChVWqtk_aFz2IKvBJIqvvWrY9mABKB_Z_OjoBtYV0OVH5oN9gKTTpD
+lsIRv43zgCsBXi6NaCRzokazgwieIdLl0pqEgnYIfWUcH6gGwykSVLhzmwNQIf2yTRy5Eu_QOABAcT3A-F2UWN0QE7utbSL7Hcyg9aMvd9-ceyq4g_3hoV3e
+LHfJ8jYnigdnQ_UJubvrxA3v5BavipEfb7GFOZypPn_JZXbtVJyPPpYwc44V32nnACc87_KAE8TaRGYGKT6RsGSTaq3GHC3_dKY6fTwHn2Q0a2dIlfQ23THu
+YcM00iDE5PO_sjH_LCPdu1Hx1wMVscJT4u1aMB95CFtPhmTQ9P8XIFIOJsTzivMoCooTx-Vp7WoR9Ag89umP3wb88hvvL4-SgJ6cUz_2khwgP1eQdkLmSMN3
+VKutVvaL31TlxuZMJr22PAJVL7kq7u8fvsqEwW-xHQAgrWL36XSC-fjCuhu0henZ8aRDqcHNYOltsWkkwJts2I9COPJ9uK9xVlf0k6O2a2RnuqaMmJC1stKH
+7HYoYCUiGFbOByI9ge_O1dL1ySUXDqmcwI-JnzkEJ29UOmOi4-yzNDkhbabuYZXalXkmV0voeWuiqNbUJhepkwrfgyZM7nBcXCPkw4m2IO07Rr2c4LVLvAAe
+X5mDSSuy2nIkroV7EgIbAhhkg-hM28NNBn0Jhme82MZUq79oNSZA7_5ircwExm99_L1dxc-DzWYDuGfGQIs4IV46BiHc9z47qSuXaHDg78T1TDwY1ZVoso0j
+9lZhrfzO_9zdh6NFNI1jcRs_f6x64_X7h9Eytjd50x5vi8XNW9XJlfCgVhOcs5oWAlfrfpk9t2crevMLl7tzqeuWLustOJx1HnXlwuoQq-nNduoEu1akgnR7
+zteqPeEzSidp11KdsIQ89tEC3djoe-uUJx1gRefG4LFXI-78wdm2wF3AtGMZO8sij414E6lBJ3Q0htjY6HHj4-DEyHsq2NmUBMlup4iHyKD5LUhV9QJTix56
+GNYBBRfJ9PXYUj3FK__rz_yDOAcuQv8uFasbHgQbpKYbCbp4DPKqolKyupX76Abfwd7nCT6gssA-pj1RJZo69KlaeJ6JnZHC6rM5TYkBvwgtmk29TKa3DaZm
+eW00rmVYj5QET6-IF6C1LGy0K4TMwhLono_JoY7jM1cAYeAIVHUKyYxz0EnBDwkRQlhgAmAY7-Rm0Qd6JppURRKMmfjRZJ1gnFrRduheljVdBp-IUCyHMB2p
+bAbLjL-MoAWAFqDt73ABs2UxA7J8vfJHu-hDoe3eQv4LCDuz6YVWR22_b6HGDnAdUp0lR7aSRuNqiy6fYF9wkNeo4qlX0o8WuEovIJisvTkRIoRCFITancju
+4ZgqA8ndoso0asuqk4CC_fpKguv148OrNl4lIqvmNLg7zdNvilyKwYhk1zdmCqZK6UnKjhibKj6ByaJM8AuaZn_NtbmSX235A24OLx8MKmZ0cJRCtPCyqIFc
+CZCtzJLnSUdFbcGpQINe5oI4AHiQnW9-Solp93AIeTHVCwHdGHTr6j5iS7jr9FCGLzfzdGAWHBpPXkcPGm3F_SljoODOCXAsgb3fxNAAUdPowGjlXfQ3QYGi
+6w9LasICi-KFODX0FtH36mUNwEIzSpQ5WmcyJsx9AmBoBiJrcLv6q9v1eqDkU2w7O38MPVXw2zOuvzjvitw7EOQoSzcQaE81qZ0wFWzcAoPUSW3pSGM4QDLE
+1bQSYULZzkYo54BVU_A_4FeahNG1K11DmwbyqgCuARenw2Tt5fPmDg1WSL-riVep9RR_huk67_odlG4N829JBpRBELyS-bxqUNthwBJIUgvGpyvZvK6Nt362
+rEfNML9thkhDUYEvzCmaF9P-rE5xzBn63hlXIC3-A9KtcTilyfMmbyllf51AZXudCMo8XS6TSK8ALpgLzN6Sxr--mXKtMwQ0f5-kz4d5X3UCB_L8AsBDJWg1
+pwBLjFsQLeziVwOjpgDxyfPhGYEnmLHwX2pDUIlFbgyZg-bj7jr8wGINyljXcBYHnAIPehYPwTk5JZYKkgkCpceN093Vlqm_3jBYus5TBKnHplJ4HqeXhn40
+u7rbmo_PZf4Cgi8meSrvOjteS3hmyyMzUi4ebd8QaNhAS65E52RJWQ0Mt7FlpyP2so1KHwTw4HFAU1mFhIZNrbSgFKe8tkztFZmAFeNfq1bcUltNEyBGisyT
+_PbUL7mslSnt23couCAUxSbK5c6fzxFR83ZZCIvWyad6b4wcC7ulRAJi7McALMejdeW681CnV3Ei__RpO95Ob8JIXwu3MjVT3w_NTCVPSegmHIn1qjgtyUtv
+QjxXpPlGDGLOdyhzhp9n_yoVzdA8sVzcIpg3yrn4RtxR1D1Io6JOKYky-0EbCjVg5FwITlhKG2-xA25PLuMuxckORa9TfvM_3eJIHZaYTHr-Rq-UdYesD-Xk
+_FzSF5HNooZ7ypk3861wv2H0ACSMy8nv45AYM-1vg9Sm5JFT3uSsOvlSobIN8C2MD9YkmxDQ6FdxlfKG94BE1IiaZWQW8NRYGXgXblbD_5vnphcdefvsxFYy
+4x4CI-qlHxIE-Hf4X-1kB5CgwWy9RwwZ1CAtBURMekGONcNIkpMKbKuOGHgFD7vO2eTnhfR4cVoQPgoy97I5eHzXSTN3IBD62ohiZpgoyGxeOMFPJj4uzQLC
+c2Z-UoBU5uVEI7S9RpRhf5pLiXvDe9H0shvd6Y_ClyVyeEQSM99ucE31O0oFStnp4qFiTegXyA_EjRzoLQi_Wq2WhbFqYNUG5-XloLWi4xgjhimufxb4md35
+Z1Nc68oayn4izyYD5-tOmOPxCyM7xprU-JRjOhhQ-sINgd8iU-8JP82_FE2e8-Gmf2sTkFztxc3-dAsdlpPaeFCW3YKPU59rgI2X4bL882n4Xwg6ONVqIUl0
+-5qxfHkzojDIG96sTG2T3DM8RdZpzzISKkSpKyT9YTGS2Wa3RvBjk3ae_6YgBrg4YJ-9h0W1Y5hQiTcs6iDKKI7hvr8k__bYjOGYtvEae7Xo28-hsFWHoluC
+Q8KUJYl5S7-LKcN9KQkz0ELJq8xEz4ECIbGWCnI0sC7XjJIhitFG9ZlzlhSpvUUzx6-A3XzznnVOXgmk766FYKbS1CMbNa5zvzEnQpea8NVXgMSixf2zc26b
+AoFQxVPwQyzr0dUfigzDCVDs13-s8BrwwFXMFLUFkuD-bHA7ZVsTCBtDTAhjeejBpN3Xc0p-9gXi1fEOIeubsoNJm2GzEY6O25MBPnS1rQ3c_9eRuiGl1rnn
+aKkUAFvxW85p2ia7NPNOjQsGfkFW8zaccTyxIQX4OvAwajv9y8T77nV73-Fbw_IH2evnptUEbScdegFz2l9JlOq00SlrpJikgtDUOYSJTLnQLiwJI79hm6Xz
+1ZkCmFhVV_WqAE6kRVodp0RTfNJaLchqnbZ7F_jkeFCn_NKWD4zQ-XCTha_5L-Q7LqxU9RDtDOyNlVb3Z_L4qdL_NbSByfw6uRSRYqqul1cS3fEisyNkMOPr
+C75dahCqIgpbI91hM6ftDiXP88nDaOsyuEx2C0nnjIaQ5fyMgtR95hSf2a07qSZEibz_iKL3Jw80txFyW3sUVWcAlLF2VFGrhKl3ME987vGZrK9i9aATzopA
+wS-Y7jk_JOBwi2JORjbpp-EmD_iPbe3YNUAUH5JQ_zBP7J8OQgw7uClQuwfj66h1SUBPVjMPOQEYUuob7_Ei1Z7WJWfcKr49Zwh5svOp5uUD8xJMmPwIdWhU
+osxWpdJ2Mb4wx0nul0FUKPdSVn9jO4DghDD5QXCpiH3mSX-5cad44WnsqZRlOcS9MR03-zixeNEH3S-XQbVOj2fI2G8qK_ec2ApBZRCr0UmSbn3IUnsFA_a8
+D29VgtFoPqtGhOo_oTpie7kQ9lM220BFBd-3VkFtPHrPHCoPUPyXeXdgzzfGSNTiO8QL1h1hSRNORz9qP3rokyjAhtvzSPnSLFaTdSnwLzdvw3Il11bMEXiy
+VaJAegXE3B6vhdusq6oCTxLVJknbCHeE_fNQiFWXUjkY1mLUWxjUhOaULll7StoXtaj3vGqaCM2vC8tBEyIa0WZi2PIBsReJgOQhL659GXjK2idJdbvtmCth
+yDUxGupmHg2cBirn2agw570tO1BAvestxJiyPnMP7eUyUM66x6PC0ZH0TiV8-ecsfLtYNSNLPZPfG3OETjLE14wwIZQm6p8QDBdR1jjxYLXGhC0SucrvVTOT
+gp007VIa1dW5r3jivxyWnVUPD7WfHQY81IeLMMK7wrPng0mxk4SqYSFCTkSWDCD26pT4f4G20vaUtXLTdGc-OMyxXxYC05yA7ATpsVOWZUpKc_a8tLE9XinT
+kZfzkD1mKpIPaN_XnU9WHhcJLXMwMyHU8FerxKQl6lSq2lCHOfBAJj_eDGBf8p4dg45m5XWrkK0tnckoM5vM52qXkb4cDxmXTTEWwUWk7GbEqKcexEthUOUk
+rZ73h-BQuTYpVWtwTfSLwfBnWbYuTZApxxq9qTgkvUJOJ750o6fLPvWMshlOv17tY2r0D6m1ySMxkVHuHMbgfkr2WSlx7Gla9BJ_jUrDpGkSxafmpGT0Bpn8
+1XOFQAKHZnvyLzuKkRtP255kxGB_eIiC-uGijdH4Ci-iTeJYHtaG7WI_2AP_MnNX5X2YR747WU3k88qoFk8jNOZvfDAeyO_MNmGLmSOrw4ea7hXMxhzjn9s6
+ilinG0GQaRCGq7_xgClNvcdleDd4ElBiTpgSNHTpdQCOfnv0qlOMX4TyJFSqA7M2_oNDN0c2iHJS1Q0JaY8wHe6shHOa3OKPyXzSEhukbndbk4ElvQvc37yL
+qP2WbBDXtgz5VsnOK2IKR0ZtWBVkUMkuGZoRspjehsvKYYE3RjvxwzlkBvsG3bozv2kbo2IkyF-rll3NUMGp1N-BLwI79rM0ptXT8VrtOX1l_j7wS9_UXKqf
+DFwpzGXoJLkgeRMCEIq0QhHnnl_RHYEkVh5l1qJnia5a-7lEtSH55Kynda48AYsIWGmsp4iO2Lk54IXTtBPiMQr8EVRne-IR8yfWuqrki48LTQyKC20OtGlZ
+7GJamEIk8TuEcRNcIZnNxXdNHjSZQmp4yI98k43EUIDCQq11uN6gAkn4mJf79nwAQInldhRh6TwbHFOhdD7tp72hrXsIQpIdB_3qbKcfaXu0Ly5P4kBLCiAE
+uwnZAmFzlFHKVFL0BoTfm_jg1nI8PtfRxly8mJSEkEBBAGNFAW_RTczbevPXb3sAS5QlGc3kaWKPwIEBUSr5XpUlj-v2WsUlqf90KTz5ul4J3uJxbT_5Jdpu
+Z7tXpzLXhH7RULsznCmQd0sg66HGummSIp04wbkeR8Z0MGC3BJJbVOfwWFYRozASmqhZIVTEZhSr40OI4STHzkjCvo1_60EQda0RSybaF-J4Ay-mbULLH9Rm
+FeOSLLyPNx3-Eo8uIYXuxAIViehmm7V5_YEBYhXaMFcjRIERyuRZs2V7tJsDF3e1-dWEcKZIcOJ_ec4uAu7lAUv5jm_kxFoVlidftbGUSYsoiX0Lpd36STPv
+qjqPa3BqF4wsujha0dTZn6KdwF-9l-sMOGzy63PCfMUgFgw2_Z-gt07OEr63mu826iKT2oRwufx5EeV4Xd5mhwORpwGdBglD2tX6skgz7-LXQmUQtbekSDyr
+eu06JP5ClXEbViVV3p3p8vyFejQQPfdjr0nMdjtAAejLkO9df1tMY9GGGzSZo4RxQO0y3tdixl2dtMajQdCctwQRhpv2fS5ePksGVC_msWupuLgaQ0cx4iKH
+KxRPEXZD8hHjN2NpZZRwMFt4xk-RWBxloDbU6Xt5iBzbxU4o0smOjRNk2WwsRwGCk8ef-JNVvEkfG3Ow3TSOnCQl3EaV7BpvwWyCs2cL_onOFeJSHJLJzb_0
+f_q3cGGNb9wyHJ0zxsUBgfR-kkFtefqpyEhRvygtG1PwX7D7P9Sil84_paK24gxJXc9nzioqKGJxXiL30C-OLwzzqk-MWhbtkaSykwmZQx6M_H9_lP8ijTic
+kY-HWdV56GFt1MJVFkfdR9iV2O8rk6NIGhk8fRmnRTcBCa77k5cYob6dau59dqAnLB7sYAx-cBYFtlRXWDUy_f2THR32va-Wv2u-Ph_ILfTZm_7XYbfM-0FE
+dkB0gU-yk6ah06Xw59JgUTeRwTkuxAPAAth3UZIuxB2C3TVLnv2bOhf4VbvWOw0NFOOELGNsz1J5W9vAqvAxPOIewslo4qVm0d2B6Zkp4YEc-zmk7LGAND6y
+AyN7ZCo_EsIkdHFUMFq0QmqjK1IkWFXnROjdEf9kuuuEq7RAU9SHNOWWkQAIMkW4vb2v2ZARyodDjfT904Fd09fkxVcG-CV0c3eS0ozotq9wES2qny7grWGW
+CxorzyZHTgctn18qNhPvJXw_1PZ2HbsP3cg1h0FshrbW-XKgMuqWPpFnpls_YXnaR04MCAtWbHe8pL4XSsgCfBtZv1fEH5ys1GU2Tp6VNEeMJXtOAZHryPno
+KtbYDqDnodGZrjwgcULjH0p32MetleuH49T8D1FG-mX19fLRNpBLSYywek3wyOZvnFFjafJ3yhcggDxaC3a5yDYeKFNfvMjcJkXNhOeaKwrFfDldbxsrA-X4
+ps4GXC8jLkG3GxZHeJv6xKMMzr1kL-txAHVbqmTMD5vrnKwkN5I35r3QTbYiIgdE2IeeOV0OSOF4ZjzG7RJklLXFrCUpwrMNUvMUvMcR0TPeC6Wvr8tRoScP
+XwwY6uj7G3UaUQfdXGAE7Vz4Vr5-EBEqFbQiaIyYbzJ9UGvbJKQeft2ARiy2WIjADES9AZuWM7x7QK9eLiqTio6LLcsLtekHodMPazZJMEGc5l8JBd95pMS3
+-RNjKhct8rey89P5eTb7aOc1O4OKAWSDZ9M7L1e4qwHEAPrW04NGfMCZuu1deEbuRS2JMMoKR3Yx3_SxYeMpvOEQ0TnEfYyAuWvJPCde1IY_4-VB6d46PrKA
+QFwxJNuhZJhn175JTuW-cIaYgFMlVXtTM6B4wXp2IcQgFDgCtiHiJYq5Jr45NcM7kU1IG0lR7CkRPm4YHWmilHbrhZ3ji2ODNvTIjK5IPBI3pO_fUYkEgHkf
+apSNmEq1hmbzcbI1WkxGE8s80LNBCsma0bOvklhrn2l3OwPNetAcuQZz-sNNTCd_sa76tVXQ8UT-wiHYwmbTMe5UyoaPhMpT9se9lf96eTzJZbQcgZmRbWGi
+bF0kd1nVBZf1_ORQOjBaOEx6_OdBTH2HTZItcn7r0wymg0nSZaUde3ZWIl6ibYIXa5qVoOcKkjXVgDh6j1XETANAnMLIlMF9MPynSAyYdYuS3Jsp4bdJyGvA
+ZqfwOFhHmGBxARF28YCfM8AYUW0wg5ytA0adaVshgyklrcwEwyjNG9aHySuCRiGz6FxVCodebcEA41PmmVY1v5iP6liPX_aDL7Rq6E3WqcFLxs_zOSjge-gg
+zg23K1RJ-wAMSPFmKpeVGon8bfJNcbDbQ_3C0Ba-7OebtJACuBdGhrwc_q6HndzimJG6IB9Y_Jr4slmV4Z_VJ9bxfRcAQRY_m5M2C0iRJP0zHiKzRYpelrCN
+KgemIl_RKjr9CddywKj87hSvAy3RTXRpcpKA7wg03gONg4tpKINImMy8Nw24OVHWSimL7VTCDvhUCiJvRdSw03n0RZjOJj1jKYZkfomMEVnQQRBGcDo8TezJ
+yS43fbMJ2n_O7TVkz1vZuO-zCt5c6b1AhlY1yqCsKhODvC0qsFBnzvRxFW3W6vV2skoVif91LUbal4q0UyGX8jDmPCLigH9-jQE1AdRRP0yZWLSoHCjer4oN
+dBDj_fZyk0GMN4MtWzXHcgEtRoNhUkH-K6Le-ZhB7mp5Fm4Bg-9CcnLYgG40Wway8GYh5-lcyOUs8PkDfnY4zT_XBwk-2idx9u8fCUiA-2a594wrY4CT8AYv
+7w1Gi6dhP2Ozt11zu9BpAJl-ZXgPzlUsjq-rVtI_Hjln_eB023f1UGbnaWgJ9l2NhWUCDLRPLanIr-5GTL_bJ5O3KHmptfL7vJofDQSMb7k_cGYb4tF-xn6R
+1foNRnBAZMI4v_rY3_h9FMs6cZVC9lAVESWHCkxozeCfYisa4pRRA48fyREwQqgig95RJDo2RmAG9h3c8_ItOrgG0ccFaY_LI5mc5LKWSzkKBVh9It0XurMP
+Q7GaAoqcVuTdF4awEhnWxYwnwMUwESa5jL6-aNTkosEjlm9sRQLQhD3Ye3HrEqV07wtuLqA8ZTLo_AQQjcGrLbllRMGCR5oLR3ME5XA_sR1XSiVlkRNsHwEF
+NacUMWyk1o8DEIuHLF61I7hK_7D97ZyqgRsMIhiSRoyZwbH3oNvbHjLW3W4Xl6g8ONUiJqRF7nU4sTwChKZxjJNPXUo0MFLnHFrR1opYymPdixFsWs4fKykg
+rfarpw21Yiffaf5MzGT8KVcniMHu5xTQbjgaUdRW5RgAGcopftLO2QMeVT85BfvYUtbU9G-vGyjnhrjrrMzTWsZ3f2sLgEjcN_lFeRaowrQrx9Nevc-eNPbP
+NM440toXVojArtceTBgngsBPWEnnC1-3e9dajb8S1Z42JWokmnRyHierXrJqDuAoaM2dDy6nbMhcyPfxgHOxDqBpQHZHGSe8cXxEJymLZbk98carNv8549gq
+SuqhKr5rZ5TIt22XHDhdjRKu-nLKMPsOeCsYq79GVUDJ0vWTKWUNxlWZ4-nIluRtQrroeNbelB615F3dpDLhzNNNrNSzarcCPinYJMZlqrJkcRwvV61ldS_u
+EkiQmuPhdhEwvHI8hvMcO-OsDFc-hk72-oWntn6kMy2rTxD1-9nwC-diAzEH4ayibaaqpF2Kgn09YXY1Vgwtu_3D_07V-F146cXMMmq5iS6jgX4hjtUjJFFr
+pH1LfTU6QscvDnB304F9_GMHKHVjk5psvrXoNO1DaTNGys3NYLr4qPeh3iGQNCUz1iQRA5DvLYI0-x_hdGCFUK4kWt6oSZKkYBwPBt2lXa22w5fa22V5Zrs4
+c4kPEkZi9ID8RtV0be0HsjxLEzW7PUMvk3lKTRi_bRx8IIDeoV8-VcHHq_V-YjQjRPck3FGH47B5TWo7mQ53xzlY3S-lvifB97EaM_AsOxMz8Z0RM-QIblNy
+A0jbkJz0Hfti1BaaDNyK2DBXOVeYbvII-3Gz6uxxBDcwrLY3x5i6cub0VE7U5Cb5K4vEgDYpC68TJndAKgBffKoPNORXoY9WYLXHsd88BymuOf141_p25D3t
+nm0taeUGjp7CMhyM7--2RJwILOAd3DSwAFDAi6wWEFJ7JMT840asr4YUh2TID8ETqHVIcWXdul8mUyEkE-4duR2DvTwkqvF_PnBBeLY09Y4y04p4pFHwsY2z
+uh5B-VICquBQDGpCvx7br2y67Bbsqy8bFWrHXb49YQd43al8Mo289LMMVHo22ZyKACdXy07-Oj7n6yWp-ey6jOeEYXAVF4xh1K5gQIYXUXGObUFKVXcDex7i
+ny8THDotK4zVtuBRis_FZZsW-E72isoVGUj8LWEl6sUrmKVZNnZRhswOHyqHdpvEt6aJ1pt9SrnH5uwPSviUNpZLqMlSlXTZskK-DbHvaXT7PxGdwZBPywjF
+ZGQwb3EzDg-XJKot__qX99Vt_ShPLOO10FILGYOLvISeEzAb5acJ_Ayf162OhzvxHtVaUwSnM-DMwG_cT4eDnLI3iUBs7scF9HBbiwR23pccamKiHMebwocB
+3YCOoBSTweVuBHClXbgqH9L-GUhOnMshgdociVDbdGBtkwdzPSnxN1t_yq0ns3o8G0g1WnMiU7LobtSNMKqHJc_tyAmotkkxmh1DE28aYN9xvjdERKNLj7_1
+61qYxXSikL4rIH-nc-nijoj7Qe8e4oUSJrvsiZK95Uss55FKYRIOHcbszvHBBW7F17P3yix5wH-5hLj6UbIKBNBwXbhDG_NsA7_0wJcHiWSNTNNUm4GTIIac
+2Eewr8KdAqlbIT5ONHiiQGZ9aIF8HjxPr6_6l45fKAZasJzU7mUDLk1GN-jBvwu-L3y2kwlJC1hQSeC48S7Gc4tlUPunLuObPmGA6g2HMiedT9GDzmZGjTYB
+81aLkxUupTrLmd_jkK5hG6tEyw6UoT8PZillWugvkhC2tu8XKYpapX4nM75PHrWpesOxxbn9CdJHZjHFhv67zC8BvxYlS0RozaO49wDpinmp3pDGa5zYbNPQ
+WI9h3hmaYdxnWhYtGXPqO_aNeVSCZFhVBeCojZTUP1BO4edyAomtnO0_GSsbVtMU-0TJ-8fQJusNLSlOBQvxnjglp0skvA57pnSVUaHjvqCiEs4eeiitKQe7
+-fADoOVCOZJ5pW4aHPzid3pt7k8rWAlUm5ux2Y2gpZyMmXu8y5dKz16I_V0PGO9SWNgqtA1za-qqhIuhndWxFcLbDQKCwS9FyQdPRDuYwDCZZGhRyejsu4YT
+CihEt0b_qXJBEXGPidqdxgcu23qasHSKQZUFufHORGHC1c_GSI3vc-v5HQIVeq65g9Cd0pkcGggj7ZoRMN0jSoEWYibrsM33S3hMeVhL_Ux5fG44p_LQTGui
+cUnzZVowQu5ulSXMGBZ_azk2IkG4dPTBPkkeSamnzkthdx5qsa6Oz6ZgLslmOVY2VDel-fK2OMFvm5Woz3q9g6fpaA-aOz4vMQ0e1B_tKpynqtbMtv1ukBx9
+PvVbaCWY4M7bGjxFSKiQ4nXv_L_isxvxp3Maub5gaCxOZBKj4bB0aEDHCI4xRou2Ifm6sjg3AbC-OF2O3Yr1GeLNZMcxxYmVbaByXiSW5d_p2MyIYXIPnWp0
+vVKUlPQL1SNhdGIOvpdoXFp-h1IoiIZycj59lU8evw0yqw9I51pSFIt9B5B_wKXgzz4GbI2JM63WesTJLsqCwaHWbVE2XQyQg9yxo9pFDWuslZD5i78Db-QR
+7a4wCxeJaQd-6f0XyWOGZ-9YHStiOR40AUR5KTTy9m28OproHzsms0UtAVM6Cf2imVIAtOKSyfYluhqSRGmjGakwyVz67lO5rVDRtJGXhsB0UyGkH572LvrP
+siO4zylQCQ3fIpLa4-ofKUYQBIVZdh-kMNHySNJx7nv6p2V8c5UVSI8CtXrqiP21PrJLFKwdzL1ORH2vf21rT8gBQSHJe_MnE24KBh3_BE3kT2480m9DsO4x
+hW_e3Sg3Nn23vjBDiimk3xmR9C9mSIIOYynnxViTn9hv_q37bZq1jo6jTuoS1p4zhIb1GvCs5bwDOwL-8oALAc3EtL6UAkNIFGSI1zAarER6r6S6pZLJT3R5
+teyhVPBuqwIJR09dOaOqq02sCYacwuIBTiqjlZir7iQ-eFgyrtF71A9Bl4yvzJh7F9v88ZduQNCEub7qWVXm0viYe4QRTipD8EC0JyJ8m6nVcO7r_P6q_CL8
+LL0GNWAlEORWgFitg84IGVJ0Vf8l-KSN_hQSZdxYP12Nkc7cf4sGBVctgC6djctYF5Yq6pZ_yw0vpYV8sUUoMFa3zxYYVpz8Q7bDofomKTQa1e8bRZuuVb6d
+NMcDdw3IisX9_EM7Hq3iRyGF3bXDlzcmChSpkM2unwDX3Ouw28RB4Y_8e7daAg-yC6sZ3Pg6Ku0rJ_gAGP2fzrN1BpGvcUqqMpHPedvPz6WQkwD0Ss3pxSBg
+VrQ6cEd3XxEARioAVI8xf7XdPuWjJgzQbhEi5LbM7IaMJLYD-YLxyU9naNYZ4iyjk8_ocoqObEdFwB26k5e0EeI0om8rU-PE88fV5T7voWcCXP7YrRX46Let
+2sJSlMU6Z_pFCCQtUqVt2XlhvjFIgaB8fMLGONqoCsp8oF2ouzGRYcSpnZKOxI4R31YQ6dmbGGv-2LfdDXunmBDSl1oegHBlFGiV-BsXHGf-V5UOxdmSULrp
+sJX5tDQVL2pFJebIbbJBK81PxyJz7OaTAGs1U_-jhosY-2zZFSPbnB8UjLoYd1exdlVBO9H-Rm5u8xgzVQjDtdTgObcqCxL9PAsP8kNVC2s7p72nmdG5AupL
+MxsKBDUFULTTxfpe1lwHXoE0QEI9lA82xTrJpsN8ZZHnt8d8bEMS6rcptUuwXVfXuEDInIYmTTkFtFckd58k7nXyqSOpeMOq51zCoOtcYy_IascwMOYfGge4
+6fNGDCJO3yJEONHibAyfxLTMNPorip37wRzaLKDAgejalJIrADykZ8GRtN0flX8OK5NHVDKJ9mdvDRcdih5BZUJbyjSTP9_X7HmMrJ11t6tHTA5TpDO6TzeO
+i6toNN7uzAyx0vsr2Qc9hk5kfHLmPT_hV1flvqbRHQvcQ9KLX_dSBcWjb-kCghrf-PB1XXmdf7QRzTW5cJMVEiR3lsv07j53yGT_tSEZkT5ltDx-R-aJ7Ooy
+d-n74DycgdcL0b0eSXfDXhxhY_lDlghbVANEuI_U5UsmXTenTqAJDjCtYOrUMZSoZQrA_NMstNCYfxFDio7tkyIaYZhu9DnEOFI4osK3yfCwiKr5CxFJeK4a
+-j5y4GJsJBG00LKVpAfJnKAuNYCqKvFHNGfcRCLgcwmGEChybO-PlAl5IIvNLbR1Q-umZcLTpoG3yubuX-qLNSJ4MpnfNLrFuCq8W_57TMgyGUBg2jpJOwUH
+C2ap4b8w8vRDJq0kryposcro73JlLsmSoKWKMy1wxjaznCDW9vEA7hmGRYYanSdd5Fx24oZFf_g2PEfitabuLGz7_4Z7jGKYkEA7p84k3itofT0UwOy4jSp9
+LSOvbqjmkn5u_SPQBhkAGNCreVCi0HAGwZaWCr_3G-pP5ghM15IAalZHUUG6qaLly4shIM_glOuLKLzFBh32SoTGAg6SHO8boWRGHdIG6UmV3k_ui5y1u6PT
+0upP93fTkSTqQJ3RA9ZSbR5lAXntWodWhdgS-DU86zQW4vB8O5FvmTgoPITkbRFVEcImCh2MLPfiqz9N4EsDjWkMQZIWvS_jbNFBiPCi05L3q3YeZCU3YVVB
+YeX9gY00nENBRUoAVpIMS9gRLi0ztYOTdhoLoitKvs5zAJHiass9eQumMc3snyi0vTk6U5DevSZbab5wlAYNWmqNUTkTEkWGNeawojnPE3oKObG8lPmJTUVW
+NyJagjKn1hGTeISMEVpXr6fgIq9KYThP9OXYVVakj_OaQp5O3VFlg08oOmVbUiDRzVCKIT_ButCFSU6KOb5M-S7tN9nEBRedB-gWG5in4noKg4sJmRLYpHDC
+h7eVRXzRXTSBuL-fwMixvAYxvjPm4A9_CWcgnT7yIgW-M83ojJLbYKkPyCT5hO9gsLtCcXqjX3Fhrro2Qh7qXDL3lAk0SIVPkVWk7R124cmtqbHYFvTfB-HC
+8L0g7ceLtJbiD_AU5v0LrTsftICHAGP8Sv8VLMXDi2BKXZNcQ58Zh-OO3_g0TGcZheTIewniaHsNn4949LQ4s9EGXk1fzLIFN84lKqpSCxRfD9LSip-r8yu-
+X_efmGsRHj04rr7pB9UWELlOryG--ezrlYFT-z2Zmjs9-0NzGfvNvnx6FaJ4mE082Qafhu_We9QhtuEdKetOfKbjpG2wZiylMMeOEuKmFPuuOH-4gq4_CA3I
+dO4sDkY320mKY-liPrqQx91HeCPOyqcbYByrgRaon99-YCwG9zde0WARXp89oITBFK38VkghnA_l81FPqGY_SQTyOzcATZ4WUEUHFcg9qhVggf8EdVCAMa9a
+t3juL2qaT80jpeqWdcXftysJWFq5ppUZB0MwbSKoI_ef54LwqTsdLgDPYz7jMOSv_04vC_CUiBgk1Ag5fEZWq2iKeNsHqWhY-SEkceMGrETUruytyPkLyTps
+QuPg9Ct4QUYpJaulimYxoQk9zQFCIYgwGcMn99Y7eEpW5Lay9eoVV6rQmi4EHamoqQiRGv7Gi8ZsBK0iykNIdaQY6KA91ndDMgHl8d7zbumCFInIgMrowxKB
+cSrL1juTMKIa9KUeMxDub8hXfDwKFV9Il1ivfwXF9HNs3oOBsxhiPB_bcWODvv98oPDGKEvV6nbn1f-yF7xhYrrIGJxzW85o8jN1i10xGSgKp0eWovk2VRrc
+B6TO0t1eWYN63wPK5PO4i-vQqDqGIkRb5ZLxBhPyeDwtz8AZxH7KsFDOv0CQKrE8ZSou1_UjDQIhqAk6PPpxDqmLeR0iLRqadpSrWXWEktSPPxaSogDjaWnZ
+DqTw4d1KZRWo-2-DiuV3qfZLDRyTUNbu5emEtBjSB7JIrRDtTedZqCnerKYQzY411QOuyFftYNB-Ybde-co4lum_5X-aVpOgsZSoWhJ0n3YxLDDXvTUlvEIr
+MzEoKy-ESqTpY33gxyrjdmwANdEl7MYQqyYZ6ay1mO_jJv_BUhzilwL1q82FsyL7GUI7iXg7CxROwCuUu5rPrE1lwYmdMOUOOa_VRM2bDNXfl9BlBhss8InK
+3QqeN9MgA254H3OidV5xR-1fpq1Uqob2DsXlGzx3SqPhQV9-Nap6KbkW5RwJ-2JXSxIS9dA5SKPFZa66pumvH_Ehc5DyE9N6wXmEo2obKlYIhpHnQojEsdgK
+-dpLkoGZSOao167ZN0SWkBnb3QgH7qre9ZNObpoHaKaQufseKSvCaXA6FkbTBEoX2N1rU4zgxmyef9_4obyP_0-iFPbCWpwyDOLRNeHMn-NpPODkBFIZEUCW
+Dhh_QXno2hQGd_i_3Goz9QlTkuAsZV8VkDFpbzfN3MxmCxNITvJR95LAlYW9JY2WF6L5_5RBiafTT4T92zI33xDSdzNQ8lJIiZmBh7cmEgx3VSyW6p8jicto
+GZZiH-fypCHkUTzVm-sJb4hNf20I-AYJ7rpGvLSx1Tm0kR_eZdpkzm3pCbie1zqJloYncB3yf8WgdMkRm2c2AEPTvb5cynz0lGAqhGdg54GSm6MTAtzfOC2l
+ODd7MP95igkRbxCuF-pZ4e3rJcRHXi3y2zU5297UO1aDiansuyje-atjqpqgigfo_fdshNM8sBWuzhQn5VUDR4rJ5HYOV51kwkiS2i0cN49A7WbveH1kH-j1
+aSuPeqqS1S-f7-rhDeWrfNWpQTJ6vHZaKFX2ESv4a3CvUQ-6Ts-nlYNh6jQEMCNpDE3K-7hOpN8okIEdOKBwVmXGiWbJAypyM-tjip5VHDxUJf7xB3qvz1Y_
+uPHraIV1l9tb_uUVcpuhEd8V0ODPWmTBV0-FMcDwSpoFzZVzM8dXouhV2fLMmMUvQauCiiFtFKkIgCZ9yeAmHO9DbJjlush5oN_54gC3DdNV3KUxnZb-8zgH
+mSCwAVS9p7w8zLdHGZBLe2XOoHrEwKMLPIjGNXM0URXurJadpOn2zxeAh_JZwK8Fkr01gasICjq9WEoWznAP_ejObH62rURQ6Li3bOu6vl-1wGpes0ei-XtI
+RgROnv6ViDwTI1zGe1c2pnJywgIiP7f9KYf-7rLMSmY6VxUgvMaInaramVr1Qu0KmHlk270p2eEjJnVIjKrh-AL1NSwZ-jmzb933ILaOgNRs9Kh_NfY9EVyr
+QpgRfvcaP6_-LuJo4691FkHpGZw5OgIYm5CBt7btbE0fl2B_YXEKV5hitFRYX5t59wmWpzXsF7yDNG_zTCBH4j7HbR372xr84NgC6T-UvK6aEz-orEtlwy0D
+Hqr4OqYKnRSQ5aMIQyCD4rNoejXdGbNGvWqBeot2zPvQuiw51uJiwrP-jF1Peopd0gc43zkty5bwIq5qaU3C10UasCv9FFIAX1n9wxc_MGNfjhzMtfWjJ63-
+xFNem_ZgFoeVLLNKp_X1oHV1lC-vKwgBs3T5cGPITfkWq5MIDtDN6IrXbe22mgljlNDUftJWpTvfOPPm7qcrGFy0NlQrd-JrHWAuC9yUO4-a02EYVV48o8Rx
+O-0QHe_5H09zobjqBdINrEFFGSfmpv82ZtRatUN8QYix21K1DOuGm6Dd6RhOhfjgJyriuQ_B3YvxcDpZzS_v5MFlKkxTM1rHczmWJelZx6ULcutO-IAP5NiG
+8n40Bb-ibNYkbZFNB28K0fM77giDN6S2o0Ppe2iAgCxxblhfHBAZpm9vj6y0cA-yVEKW0FsjsP_EXAN1u0iJWjuZ4wTtjhq7YijK2PmaSrzrbTFn4XQRV68j
+kUeMw-oSoe5gz4jPRjWzhdVaMxjzObS5Oq3CPCOqyLFEEkLWGw2Ycve2ar4tOV8hewzz6AkFtym1_8ch4msidMx--X-nVHT6-IY3ffw1R9IJtxRVdCxMMWLV
+bQ6lKkcYxu_GnqHEQDKKWCfIAmxFaZRwcL2kKihnwUhuV6tkFXD93v4-RE5nlauZi8WJOci8-nStSSw_PEj2xyfNXQcj832YGmoj2rVHaKdA-LI1C0KuAFq7
+Y_-HI49kX60G_CSdJKGJk57EwEVbAph688T63S8eWger9t9YeJPDbwE4nzGBLWXOAyBY-uEJVpoN_MHQdKeZMU5lShp8mBkTaohvuqrvzZz2OMDnMqBBP5Fx
+vYP8_a9uBl2ROgDuzB4Nrp4uX8yy4nHaHhzb-sVBl0lNUc1tfyqhJbKnVUfy2hWoubKLNsItnzPzjOK2JQx7fiTzT4d3Y02krQw_PcUsjMxFh-pI5qB_Moec
+5KJMpmG31mM1y2C07-yWKYZle3u1bb6UhwpsH53hpI0hyfUrU4WD1fGPLVCiqRH4YPjpshLsbichAIRFlEBgm7U5vsGaBKlZGUuOu7y4pe_t3KHnMr9hClAq
+tgMgfSgQfwiUANkBy0E0UF8h-H2ETr3SWtgBe28DHVfSqB3ZR0894GfWxi2HHsDcV5qJgdAaOQraHEokntgF5NpL4Xnv11uL7OG2PAngLPLVdlUM5j2I8Hlo
+SC3KW2C_PRUZ7ghHGgrnESZjvChEbUQZP7DUZT4MbvAMKRg_Cx5g0o8h0kM4v2VTp_T13H6xn2VUM1WWjKLQ4ip_pmp2pdzwIfAm9wklGCNqd-xk6CVdVvte
+P3LVA7CTgIGOSvp_fcFOeJtEodPLxBt-6DdVawUIBrH3lrR_KpNACRXnyXwwfG9mbHL9Js9v9xG-xXlGIrpoImbtZPFx1Z5ulhOfznfRX5cGRkd_k71opC9g
+dVhtAbfaW2D9NQcxqPWrFKOX4ixLyzfdriwcJQfYuSbOlWQhdYTjLOCUFivf9_fNlSdPbbVAxaIxIK0SnlAl_SoydeqZ1gwzRhFIv3H5Th_AB10qUVJhCqDK
+0vSvV6FFWglphpKu0VGEAdVGDSOTDLIC-b_LkBpB1cqIoP5iF1h-T2Bl_2u7KVFaCV1LPqo5fvzFTJTueVfdRzaL9Qe-SXXOKF1uOETc0iyEY27GYrsZFu-Z
+s7dy_pM4Jg2AOfLFfnczXhK-1uJs99Vxu5FcmHsRjHSgv0imy6PS7w1tb8FN-0-57qg_iwfLVgjTQJ3-KaBrk7XWocMic16rNQ8gex_h5v6rXwNObCjv-aNP
+RN4rMqIh49YreIJG-Jm_tT_8cpDS6avLPeNucQ9kSYNlCK2-dgH43Pl_viH_gWvtdlBRyMCDK5J5eoyYrjOwl08X2UF3O-zv9oWsCSn9a7MRd5m6e4OqRphx
+8mgybAMg4191gfputSeNKh5fLSA7rRDgNWcCPmsYV06kEOUyceSFiKpY12PNuQ3wiTX3bALc58VIFS4HgpsfkUG4nfCfe7v-l8q4rBMu82pWwOkBCeRrn4JJ
+iLoDQwD-lYZxYm1j9UGDSVu94L-OlUAykbHJLK1-ts2yGiiu39YgoM8EHSfoPvO5XRAEu4FRUMnSQfCb0GgJce8QRtoRGZYhOB6f_v-oWyhjxX0S07ukq0a4
+cf4QmKy1V6hJQHZ5tBgZxMD0BD2VvvIwEdqdWVtVSW5HIwokockxRNzI42XWUoFMRHJjG5KnZqVUlp-jR25Vslfjy2wai0j3_ODJIQrbaCOA0hr78BKqIsxG
+lLz72f4CCKBU46GK0ozTLVoTfwM0VCBU_E5Qlln2iClCc63GExCeya5nRqn8Eyiuj1h-SSJZdf4-xa2Dd-5ERi3rCHSmbkYtjFc6mjuhZBgthuiZvQg6uFR2
+ghrIs56Jtf8FMGJlrhFmzJ93M_9fec8Bd262VVioas7hqAp9j4ehsWSkyQr64ZgaP-N1fpgu6uGexedmlGc0Z5KNOFMDwJQKLuR9sqReWOO5OVFt9tC6fg_P
+FUHAMkv1C1XDw3OOyCJHvL3JWyAo5CKXWrGMbjpdFtkadU0al0R3fb2IihwLM5ZE6qIXFmEtu-XnaTFpV5ch2WAJ5b-ZjAt7HB9C0Y-Zz2EEhzsBB5dRBAsY
+UojK-Jut41B_HWz-zrKfh97rrDOYzal3gBA3agdJInWbBBoEbpDrN29NKpCtCF8eDvc0W4-y0yqAFjkWCz22u5GZOSU2j8Zuhq9uOeQ91ffwR3oug0JxWwWN
+T0YU0m3biOQEcd4jJhgkbpkfQdJJVvDCElEz5IrZmVsEoZ-y340WW4XYSSUrWU853fTrRMq1VlWEOL1d6cU50UdQG-Nr9nK244efZf1pX71qqXUwx7AWrms1
+6WQ9Pv-9f-Zwfmo1cIB93JffOkQQNv_SzktT-mT_0KY2Zavx_IACY7W3kQiR-1NgqXukyzaAMaCdEcofA2Bqv70W0H4M4SzYdGK91L4LQX0DV4JJvgznH7Hf
+GHO-tR33bg3uilBXKYkU9z7qVD_wI704G2ecHjUbR2SKZNCJwkzqxeVKFu7TXVssCUSFhZXO9RmddYHdrjzO6AMiKF0E0u7AwTD5PJHg3IcoGgW0dn-CC-nz
+46H1Gz0ADwDcrw_tuyEQG414SA_njsBrkFk-EhpIFIIOy4Oz6afc5Q6o9Gm41GRAkzVJp-xt6iyCMehiAj-OKc5YQ-V8fWtUT213UKwY56UAlMaIf5zX-IZM
+HoWuJxxwoR8oBTbIH2Ec2AI95Eg4tHN9THqxLVexm0IC0JvNvsFk0iB5vb6D-mgzwaHv0mgtM_oGmhZ86hePF97ls-apcsCDMp6ntxZBuKjTUfQvLFTDeWdA
+8sOvd9BWuQXumoWPVS4crStLgKlgM51QNOc_l8967Mnoe45KLR2R9bc7H8-kBhz_nxHqn1zkaWOBLkTE4vhcZWPg-sCMY09wqSW8M-6NfOTzeuVEqcAymjAP
+YEaHTS0CQUBTCVB0nanO1rquy5dXuPm8HRoc1qiIaAjmOP7XuwVTmOy-cDs08eJpmDiHvR7qYQf3kSjo4yBqT1bkK2t_ErXV1HrDy09x4puqwdR7RyK_vXZc
+L3YBFbebajzlq0YXUSwBQOLiJ3hF5k881ZmBZktYWkX3wU89MUsJCX8hQMqwDsyCAYqWFkZVi8RcU1_5GY_dxvv2vXR3nMtX0x1uNK0GGPOgDlrhAf52Px_R
+RjCTqGO1ig0oX6vlAHP4PF5SzOZSl5skK21sqfO5u4WLcDSa6lpgpvWq-mS-5UY8RVojACUteSyZQGqXYAhqzva__6YZSftUBV_qXhKKDqhUq9ZvtMoYz637
+Lvgb7ZSVA0OvX4lDUWcHT26veEQEwIc0rs-VA7f-TosiLnqAIWQEUU61G0eUNFRubA3Amt3TgPNs5iFQSdRhPMdX_JtAuHX0oKOQLuEMYbsKkiiaTGx1LhKP
+MJEVEouPt-vcN2YqZ2NrFxhqTcWekHa1p6m_pefKFx32xAUmoYjM7xqVpW0Oq_6f7nwl-R4fWwFy-z_WBt5O19DuMM37j_WJ9pSus2gsnOE2JabNIMiHybRE
+v-MJmZ7TRdGHYEwOtA8K6IlGC_vN324gN7o-3NkbnQO8vjaYhyICTal28skVs5vorFY8tDFajauErtHY7PZXLKQAq6PHHDA-crw2kiqfpVt4qdmLdOufrkFK
+B2ZRBIbebPDs1jE6kgvThvcG8NCOutJ-0DcBJWObRb0croPtWigrx6k8yiIfG44aIk26IPeBH_YC-Y2V7_49tH-GJjomVs2WslUbtbZoUHAXr4K4yvanzPpn
+vgNnx2UA8eAL2tGSifM2ORQK-RaFb8CwceKf45UzBnIbMRWRQ0sAX_QrjV5JuFGKBP9B4eAYN6lfBuhuEIlT8Nh1AnszVTsJhCExlN6QcmJcOXVBF66PSQhy
+9GTRi8eOhnecdareHB8iE2ReMg09LQaDgnb_gHBTXZ4thRW3HsyFoUEuMcsOeuVk3t4QnU_QRniDIrmdyVFa8OI1NKFJlU4nW3SESGzPn79p6eTU-sltVBH7
+CQLyzv7METaw6FRWSh8rJIobxvYxV5YQCQDzqoE2prVr_fhoiuAkxgwxlInPU3Z1EfBLrSdMgUrKbwO1wO5AWBavIk6ADK1W6Y-gPVhBABQOWUF2DZvs8YCY
+kwAKB-1Zode7rjf5LzKYO3PYQ_KRd375F3_KO4gPhOzNlv1vSpPGRmfnZhK0wAMjh4KDSflkPWHSgb0oeHzXNwE6CSTiUpZ2LLKTt8Sg55vsOxO9_4N96F3D
+ACjcVuYeM6xXocZXKpH0-5jZnZdYJ_kENSN9-2jucE87-RFS-paMJCakA44OmQaSEr05cKodaZzWvtgycqZBAT5V38RbRCjaI8nAmMxqAMPqec2UXCKPdmK1
+Yh0W68-82CnqfLynfeTNNEGdXzrTNxldJ4dgNYrOxIYwDI5gFtfbeMPkzBtAMSp9fWSw089vk5X3QcJ4jtNaL316VQBu6DgIdmsCb3TFK5QfisYJCzTCppkv
+gqCjDQtQwfgwlmnZJ-TH0lxQi-Rv6VceOOJrMgie1QKt8maINjMTH1sSLo3OU-lp8ABv7VEaRaPP3Tz_IoTNZCN1lWPEOzHdCpc7SokFwNsFJ_s96sZQPyzN
+og6fms2FOpGat4XFR0R9cofsfF79cawhC12BN0NgZ7LFYb0Bw13mV9ZbBysC1kEhLm5aqSngDCg5PP8t4WOkhGji1Zt4LAEoqlC94cy7N1ckAd7juO0zPIIV
+2Ircv-pPtOlUBbtSF5y91PEA2i4Dsonjn1CqYzhCa0A75kmWFkUJHhUqQZJtyahU3UlINwF28loVhqSJ1Ol05rHYgN0i8J-GSI1uaz9ErJoYWxLb1C78TkhG
+p6cky5_KVy3OGsVOYb4S76xUTAoiGsTNA8gQJlukpcFBTXAEev2Nqv4irZgOhmt8RE8v9YFWj_DjRF5QLQtYR8929Vijx7fe7r34Ry5D2ZZDcxqUiRKfGv3q
+r13_CucuZouP_E0qyollXzlQKThS_xt_PIFblbpG-rrPXxF0Q9CjPmrQ2XYd-bFWQtKhmva76iETF18ve7TgXLX0qC0R7cgLFc8_t_Ny2QLHpYNlXS9m5LkM
+AL87Kq4Nhc-D9eocKJej00JxaaC2YR3pgiHLNq6MinGatxVBY_vP6ew4IJzslCGOmbwpWMZE9cL5elPRve9bUdVECqoMzwq5ex2fC0e14NQ24twLxs25qyu1
+egh7IXNpkMyNrS1OSFnoFRQMSNSOdupOiG3aMQcUH6B6l46Qi87sUjg6tFM5KLhfExE2D77gWuIBF1-T6uw6nsnlpNEMXMFXBYNhvImeTpHZnk-zkpiPbItx
+oZBis-_tPAY8OpqulbvAHm9t7gisRB3-dAMdh_EE3tJLIn56D4Nt0a4tFWaBRoC1rQzxKYB4LSm9Gglze0FwrVzHNOxHQy87fW9OdHYqzGeF56xhJzO8CcaS
+9BaOgdTt42Xe9RZuHsLZVtjiQX-rZw68ITfVpWvfDPUH4eqCRcOji2yj-dTpj7DjbeC_s7VfA9Rebm6LJS-snbOR71IIdEH28CYeYmQQSoyu94eiWE9qSzED
+k4inCgKb0YjnxkqKsCT0l-9CcAyi_fTqr1BkjhypYDPoE2A09oLgIYMf95KL_OV_QFIyluTK4GzmyPdco-sogIzQtAJaCxrMkLKt-Y2qRkaGwLH3shRBLmfQ
+_0YZjJP8m-rg18t3sap3R2xgV2mfyFycgAsRMZYS33pj3CX0RNxKo54cd2dy5brsRgz0kWolRnb4d5D4zxv_cYyNSi1MqPWKkcuRJF346v1RUJ6XmKvHvUbx
+g_QqglJFjAN4JVSeNWI3TeQa1MbzxfkgrRy1N9Ndn2UZ9nEj_Kho6xxsKycITDBmB1SwkMM8Hk0MQZ5B5JDHj7sggVkHgQLco9OIKlbaJ1tIbW4XVBNDTcp_
+nmfmLWQctyYmqOP9uVDpsLDtw7hu72L4TtsmvR0Rxu64wRxXqSXqYbgFHjs3z5ka3Usdsos35mnJrB1yRV4biL-oYA0g46gz3tgnxu7ByOuNCKhtfy82Dea9
+u0kc9hJ0L11vaAewG0j0ip5SWVi2vqUkhT6R4yWIVqK8GRVDjwxU1gsjWW2jMHhImDmebUZW0vu6QZMDBbHwi87WvvRJbpuNRWBVY-hop3LkANmDYK23ouYN
+LJ9ONKKiU2AQWQfaxbI_a9ZtDJO0uhmOOs52Kbq0zCMNIqIvsOTNrtgnmfVg5uVA862XZv3h-MzsQoyOqdObJLCSQyP3PaQjrkK9L2Z0KWXy8nEq_czsy3Qk
+wxDztL_0B5CsRWw0PKIt3cwomqmI6xj2efo3WIVK5lGF0d2-Ms-oy9jWu7MZlYbj-MjFy9UrGYjloLwFq5voon2hsppyLs5FdRG7lbObynZLFqzfoew8Svs0
+Gcz2IAP-33H-H0gaf_ysu-_cctIoIwKhKgp8PonixGRa_YOei4cRS2LmduqELXQj_et6g6C9SHe440unf6virqemNyZ5xTKQyQesJLluVsF4boAw4WqRZpHK
+qmXMO7-r6mrHj9Bu0pzjpy2VuzORf_2JfUyhwUrUSVJ7GOc6ZWdWnv1QccoMhaZ-hqr0tgdsYPhw6Jfagus1kjuGKT5MTlysYDcbuFEaCf7yTTF8ACnt49Jm
+Wjf1h5ELzdoh_LZpQ0DVHDKl8IqBaZ4JGv73-Voy-LQFYz6XQ-lGFWruqqE-O4t-RC5ZXkGKKQ49b_dkuLgYgHMCjeA6U6yDPTYxJpCiYiVQzNtpDMxIE3u3
+dnMncpwyIp3WlRrx786_SwWXsVGH_06YGrKe2akoC7XEVWAR1wo6UA2SYq_iJmACcT62w6sa3iVRkAyw7kezWVevQAlWPPOQs41sWy_tivE1O9v7xL_QKxdy
+8YXlxz8hWL7vDiSjWw2wbbcvW0P3kgSbGLvlmFwCajOccMjFjudvOJ45wsmmnaBZnU9N4EdguuVes2271qU0I7quXQhwPuDqnvCWfw-YnUWlPbT5dLLGHHNB
+VBGtTpfZNAZABEM_r-ntm9G2k7jTPoWELBFOeVBaBphyWU834eP9Tgljf0ehboSCN8vc2ulmYiRMoXADpNh7jOI-BGlYJR6jdQy4hHMDuGQM_N4gruIhDpY-
+_N8jDtoSiT0L-OO0KPUk3fu_GLqYrahDPXJSLDEDP98jUgCXlA9eEZFWISCrA_zyjp68yQ0uxSmk38zR9UF5yREN9jnldaVJCB0Dr6o_boNTzFKNNv97bVsA
+XaDfozY0KB4yV5Ia_5PRwHpzQUcJ3dMNRDdsG2PlYpeCh0W7BZS6aah7tDAJwzg9HisYL1wqsMi4qnTSE4LDphDDDCncKCDs_f7hi5NbU-cJyZDTVpbUTnSm
+u29FhWrHTGnKLzO-U4SQUl1_P2SeyBUJlYDluxiOqnWvFqIRlCpoGqdo0JHgHnrc_EUkyZU4e-VvJFd9zyr-FwHpXLlpUemb-jLpdlToHsPVBixonT7CW0o2
+T5q-69g5FFIydv9s2NJ3DITkTwH92_koVehjq_lKDwadxVT6Z-FHyN5ruiDwjqTsb7thIud5Qz8PHrUNmpwwghnVV4-iuaswgIr54ED7ouP86dE6f-H2HyXB
+2Ei-kydUxKBXCQtQ-vifE8hzbeQl5E0ougUF0hyE5PO_IjHqDo42k_K-0RlUIxJ849wn4t-FXgSqPdbC9AYuU1GyiuB1VI9XmyoKggTOfDgS1u6pAPZKj47M
+8ieuHREhRbauDvsXkQS-AtD1SiLBdWjOFBPi3IDsZVCCEuAs5a7pQXCPkk3FuU7f4G2kERu9v-C5XW13-n5vQ39Brw4-P22to88pycxnuOR1uTxC-TFFa2Ot
+cIbEJwEPKAz8kts0NP9IK73Jm47YXi04VoC8Dzngn-YRYyDNgonwA9eaddJoMc_GSC2HTS3dFr4B7zAm4R5boLXopHWZDeX9lY1sUXSHm7ZCdZMfuhfQ4QXX
+6AR-3mlCXPnMwpm-U9cQRG2cDLOMklUlrwn7SYTgnuLjO0_f26D0o1aU6RrOzNu1JIk2Pv3bP4JqEKbbye2wIRLurkLht3Wmnc5NzFRgaL99KYaUQf7j3TNE
+Wg0AgmCGEdEKGs0yJlqQ_ttibPAwvywLtf8XOX03-8Xd_1bZ_uFlCxmKVV0sjjLMzdWrtVGWGMohuzgtJszDdC2xktAF3V5WSOKiZEy6tyXfZHO5oVittrpY
+iIN-rJiQIle9AdyKSq8S00ywC6LulO2LztINRa9gStayyBvdIfFnt12gclYtmqAcFLX5QdihB6rLC5qwGoT_zR3otAT6IsWiL60ugtAeFoi9TFVEbegLkbX1
+nd8a2a-zrwOuqE0F6KyZJOdJq7qKL5rtqdEw3Jz5aP6ZvL0GrkOxz_XYesQswosMFXmimEIid4PzeBV43s1NAASjYWL7tUMcgXPEeBkPUyEalErTcIzk-596
+ejagEr3UTal5Trgw4paIKFj8othQ7yC2fQHnDNsC5cvtRDnfrx-hJytAJFBMpKHlGSTulP4kWWdoVss8VubJTG3VpEMc5ct_tAewnOn7LRWv8hFVjpqUSRgK
+ZvqLZbgZGk09RudH9WVvMEVrvC5r44C_-UuVXqp1gX_P7BSTraTceYAb0-R8Fm_dX_0XzfLW9dYiUDW6TA-00oOUl1SziZE1ZRh0--aLRYbvZNaXY5MWk90Q
+FDJM8z20O-kIk4Sf3FegIPV0Lo9wqkb4c8IRPHnNyS5o2lVwY_O7bICjQei1k9YK2mqXLcDbNi390v2IeAa3b8gW8vKFeMjo_mM75tGgjFKP1N_l0nRcK39V
+q-WNHYvYz2jQMLs7KOsVYDOQ_OJ9dI5HrvBSAVkb0u3jRqSH8Z987oLSRmHGGMUlbz_lAH-p3jDss41ANeqkhiv115MooxVKj03t-vTMf-m6YFcppP5H6dPC
+wGiAVZ25QDwL_3PKrfESzZJg5HKEdzSxEQZy2lre51ree6o8ZQijgONdNKzVSWafFZh8klDcnlqh7gRfBT5D2aHiuWHzrN3CUGCsPBohn0-4MZuSvEQT12aE
+0362dR7x1CfgX_xcRN_sPhXaaSA7SKLZQpzSZro4AF-TVkYOuhERFgtZnmIgKgtLr5Zw6EuZ1QgVa0mkVuZC5gFMbxsZBJSQ-1qmzfxsJiI_ya96qZpdjRnj
+wbhN-wkUDnDXEJ4VIBob6rruuVw4pCdDrjK9MVZNA7DVfN_KqvT3BUW-f_S9oRR0eLq5O2xldNXnZWwjEumnxHn9f5F-faUdKMoSsAfKdQmt4bgA98ejRfBE
+BazrJhLTZR4tqwIoBINCrFrY1CpWVQx3xqnT34WmO81gHRJMqx58lvObSZ7vKBveMIsOWdlI1EcUqjEvLcLy_oaB0P_mFWn5AAHsMbYjo-IH7PsJihtL1WQK
+xAwsNDj8rM97I8g5IMBX027I5-FrEIZerEL-uyNpYAm-nxpofv6SeR03S9QCQH9Segm11U8tnfx-AtQA7SMKrV3zx_04TzWVBvkXuKbnDywvB5lvxSC-jV15
+sVKWzwXvDCJnDfms_6AiVleOtHngjUe6q2Ov44qTlI_U185AuIWVozODLLa7NkildHRICUiNxCr40WxTUEllQU2s5MILBLxapNJwdRJiYP4hw47SsS3OPZWy
+WENVBDnKOQEbRsYTod3umf2REE14brG02tK20ebJYeLC0oysgT7GNyFONP4wm4K7IgH613_fxctRTkxWniZmDAtZG2j33pTgeD36EUyGQGOfxnylklEO-5Se
+Q0RwK0Ydr38jXNL76USc0gW7zNSij4xkw15xLxfvw82SpV6KPbe0DYdhoYhHdC8YVD7HWpaVnSHteBDbUUIYcmTVxqzo0AEVVuP4rBc2wkKg0Xcz8JqstXvn
+m6wnQPWLP93tyaMp_DxbShg6CdyLwcTAkD9UIMj2f5rTtKqsEzlEcL__-OqJKcMnfBf_-dMQDFzHjCWHBVpK-QHuHLQuVTcc2D51HdR40r71Bo0O9R1X_TnQ
+w-rrNzyPgI8FGP3sDRqH83e93nwvJQHNJrWzUojikOl6Cjvdww9LDxTMZUogWGzO5WcWoIuSPS7SvQrXCI7-KjhoCIwJPWqPM4xelUK_gd4lK4Q15KerUQZz
+NJDxVI8vO4x_pEuvKwX7dtJLJj7hF303YLYvbYzH80Obt89YYqajj873IIsO8VFsqBCUkJHv-SQHAZZHfTpYyORADBuH2BGZZY26eh5KE1e0dnE2oJEmOtVJ
+eChgvBbQ8I7MkxX08e4PXKd2rrO_H9R2GcndI31tRiyqxaHwdYnkHRC_-HpoAeiii6Ly3oj2XR0SxixbRyCucy6fEDWdkSvB4xV113YpIh1qB4dBtkkFjYO4
+MepKtTBIDHIjxojl5LonAZqOJ7RDAmNfTm6jVnOYNBnCKKe41wH68OEsY2F0GNLD24dKmMY2bHPhMM02vxKQnNCV86rzOu9ol_6-zcwxa8L3AXAkjhwdrGop
+cmN69F8dyI2QeSZOrnAy-FidxS9GJays8yhR_LR30NrOazOAIR3HfpGcho_BGRyt6FdWFF7b7CKaE9BhKBZqZBzt6lGkvSpip86I4YZUz6tJ-numIyWFuGAL
+ZYST12asocPUorfFBJeW_OLLJKrxxPARy5rFw_SGkldQ0g1OwoZ5W5EK4FGI0zi_V-edI5KN3HjRgQKRll9vDPJasieT-kQbNnrbtqm_Pa53CLL8Nm-jndlB
+lf9fT50EgkLcrYxvt1VQC6KpmW2deVhTb9xKjcHML4Vh1brmgK5VqUPnuflSjiXsS_9JFqjkIQVsnPzBDjKi-InhhS2uLB1hs_QZq-F3MCtyST-ru_LY_fQZ
+GTwH9HXWX7vEObqZgJGPvlOjJZ-mD9JXeRL7S78JWpZBDdtUi5a6uFH86AMcz881HJF4IIEnCdobOfkX6179DKv3yUv92dn8ITS8553LYgnEgEhMjosUk76G
+lQopjhLMlLCiWJb8Mvy4YK_G6uZs0328-OOdsqxqWl7hvYUBEbEThTl4uWeGxZdJombjXKNN02_9DpsL_cXL38PABRa66B1GS88hiq8hegOUeZdABJuPGapD
+3_irsI-OYDgDXzRqWmB9wkVkm0Kx8q1Lz2HD_Ijq7knN_zlHESi0iZa13XbFO4o90g13tvTZcS5QSzE2kGw4iwUi1YjasihEBpwUwnzwXrlpJn-d25qaUYiF
+n0ET54LE2lMGm-uOluN49dofUPTr843P5DF3_Krx_HWZJlG_0s1rNF_lIMChny83kB05FwydNSRVP6yRZA8YSDPAXz30SlAsO7pvVtolwKshxHV82ay6DXWP
+qwSbS8qcCEHCEvOeLegLwYa-_FRDRSfLkfElrwzqrj3BgemUqBeCRQzkVQWXi0kEnuNRi6NIvj64pAyCUTMfhnSxHZpfa_k5QOJrIIb6ObOIZCS-0eSgdE-3
+lAgaibtv_mHqJF59GYp6S5rk8pXevs5xlhA1GuCfItUi4tGpdyt-c-0Tr6Txuky9mJxUdY7SkNTrgrAMxt7Iyh7pHt7zUbld2dpTfSVZNObu4F2ip7lcBBww
+IZQsbj4_jgd1_qnbCpczpNifX6o3IqCAx-tIKQXDRInJ3fqxIt5VzRT8JWpWvnkg8CL9jExKTrmS-0XU1_8O_64rK_SnMPs9eAsBZyPxuwtvwofClzfli6Dk
+VcZ5dikNKAN-UhT47PuBi4enPRU3vkR8VOiqLxc6fVivQ2VLNnZnCkICVvZ9irqYOGaZ17mlDDLl8mtfzfNpkpnKK1KLJJMCRVKXkvNxBKftA5QFXBSVy7UM
+5EuCDz0mepsVxUWrDabthX_JL-LyY3TImubYt7qSU7N5V1gVbrzJQN-jmcuGGsZNAE7a-MocZ9j63Dv3-Vk89Y4oKjNqCxb8mnvaXBAsqo_TF_3WXpZd3Dir
+eP_TWrOwG5BsOoadw8ec09eynnskmgs1wSPJxzoxD9SdFHOI5pkPyQkzQI4YOogj_mrDVaxHUgReqPAfYFIdW40Fb92R7ZUWHfZ_RWslVuDW8NNGF6R4NmPD
+ODnJnubyE9v2MlVlGRfo4grCg-0-xZnp4YIPSXS1EiR2QE_w8rE7cbvvfWF5QSJESBegtPWg2cAVIovwgVa3w7ZNcfmGOhNp1MyYzvHw_cS311-6HCJRY0HC
+-vA15egcqOxS9F-71zLMJcnECLwgIiGuRPbvPVafGLX4YXB85PQI0a2bjw8-UTe_-NLfYb9WqU5Pu8beNWSqwoMkc3W8YLFQunenG2dEz-UwluwqrMXX00Un
+L5DASanwaDkRdKif4O5EnLN0NA4veql3kQiSPrXqIg68m1qE6PT4GB0lNsUpDNneF5FTxK2mcex2EKN6xzXirLeSyS-ATsufizWUTTFOpwKjF305xFUejgdA
+1JBtvE0w6ursubFii_lP21LnssfCgyWFeau-C7Xt1i8GcRlYkaBT8nxpH-X4-un11fAgfpipeoyk1M11H26R25ZBmp1fGv3eE3ALbYL05-XzXkVP81kAKA4R
+Zc1FmyVhcjg66wmvsgZ-4zxPKtb7XwQAGfVcGuEek1rUkCMGLIjVryDCRElhjDI6hl6GGI9m3w-HA1cZDRV9qBdpHv_kWDoG9WHrTDxCSR7n47jkfvvIjisX
+E8PIK0bqpGR-LbwrJn4Le2uy_xl_fHE7X-QLhdtFq045UgB8wsRGoyCWzw3zOPAxuTyKh5wR887-j39cH5llB9S8M5YoGd-wD-G3mj9hsMQY7aqTDe_3ahY1
+uIePToEgPadhdXOaFMOK-Y_D6fchJACT4SnvJ6z6GgHSqd7MjYor6A37DHhsHJWftu7Oe65hLKoM6s4aANbKXCOZRVndH8Ge83lPJLT7kO84eiNuNPn_0HXa
+ma-t8Jkdw1hYT-54PCjaXuig8fXwPxNPRqqx9yVPcBxs3JrNyH7K0LIRtRThSQBfeyrzbdWus_UtLcw2_ZRzE0AH_0HgFUYlTtkZRYM0f3gkwaAyZzwY1ALw
+-1qX9diUFtX6sxHb77hmlnbbqT3ZzccHfu525s6kACNyitVWYqkFz0yiXqfaSUHXZzJkSjz6bZpCBU2SCqgbUs3GGvisNT46QN0d3ty4qnBC8t3qaHUSGx5L
+hRLRYyxl8F4QU98emjWqiQf--3raVK5pMpP6w3u9p6dLl88TOAjjVQGu6cBimJfawi_ug0rHVJ0To0_Vl29CVbbstFIgqiiu5PzZ_6_VexaExrnOL4XZA8zH
+u-HC4Jqvl4gXuNhOTrOlvSUNUWv6zqsKvpPZ3YeT8nfKY7dupZ7jo39pCWyesvPRyMtgHzyuNtjGZ111tAycxr2lpGwSFcd1u1qRz5cgrPl5e-LRAnVicQGo
+qtTvFxT1J0GGOFZ4thLPNf21bo_fM1kcVPs4kvjKEycYb-mLCVwFElX6TN_mkROjAiLi7_nMRRzvjyl1Zwx7n6ybhmfVd_pn7R7rYAtgUMma_v2XFMOQtvnP
+eR60vS7efuugoBEwHuE7YM3F9SX7ReZUfhlG_NAty3xP0tGTKAZoUEXyQ_cXxAPzj0eOHibzJrL2V5AfSyPwXxiJmqyf3i3Y5OjxDfMCA1954nzrSZO_onee
+wenPJbjKd0NjbZG24ZBvzzCJFLeA9QdfyoYIm8hVpPxfGZGBYT4yaOOWjcHpDwhtgNROTeEtMa-WShRmMstD82JlFc2rUFjj35BstynNyrkrUr7x0Jyq2m1C
+qJchnO887efpzdFwpMC0_yETym2TeBv3X-eQla9fGQdqqD-Ha5NmLSdxxGshZVV-rha--lGvpoOugvfPk9UKxweVTmUPmHnaEzVmZNQXTAwqR127GYhWiW39
+f1XEFxr_gPVNhRtkNbQVi8eyy2wYlZmBuBEJ7M6vnXoCjTDasmovezMF2_LEpapscnABv_fawOHn9f3taVE2tAwzv63E1NYrniyXySbJGKSTw15-CyL4PLUT
+kFRU3jOp7gKP1UeLixFuZJm39jJ2gixU6uWGHa-f7RoK8KJc7TLa-K9XASQsO_tqSrNxqsueMM08wghaE5tuc9FtbRsBvbczgyf5e767POfvHEz0DJ4mzwSF
+c8__hrZVFmqQmqeTypTgCQB2XADa2CgPuwwYxP_ByXWdsgytmy-TKjem3Xt9ND2tMbciaefxdA--WavxLwQGu6ZAx63oWI2LfWvVGmZIML3Mxc8Zj5m9iecY
+BQYR6lxSy3qty9CU54gwXGBZkv2g2K3WqjmCLWcEwrDw09prX-ujtOk3W7pa9pfXZ9ui56h41DxA08ftdjU6f7jkuYSdupNhy9lOjVXixyuEYTiT4aESCluo
+SWsArfL6fWiZzOScRllEfWmBd0Rt9eGta1K15rslXV1dhTem_dNicyFfQw7o4Ig-BwAMRfU2rKoOYkfV6htmJNpQJHR511JsJlGiEdJzuUKzaYOO5BRVozPR
+ql5BIP27PHu7M1iXGDQ9ovnwL81zR2IvN4HivWT9_nmX5cD9WLDbbuCnTkE73sCyyWWzsz6HGsEC45YIitAkZFN-xulLoz0OkrPgEjDhP9m5_qzLgNEz581E
+g36zx67QpvteGf9EURXUYpar0yN5yDgC210WNh2frAvlhGWQOEbGObIXRZSB-nqr1UKoim7eGwcrRPApmoWbUf9iOYGOb2Iey5WOzCDABV3c_ga8iLcAxsCN
+_4hfAVitjUz1porptZYZcwlvYbhm0HGTsWKSYcctUr_zA50-duU4Lmj3m7xAQkXSlzfR9VRohyv0rtL6G2TWouFwaOl3RKGjz4K1e3tR2-s1kh7-U-byZKfb
+qmgcM6rXVgRYw7Dfgc0BRl70mrVQMFz3zgTHkTP9qKmFGCHFKRofGOA8RzJSc4DQqbgkSEG5jmDd-tUQ4RwnxokK6pX89zdsHJzg3j9JGK34f8CkU3skkC7S
+ZRISETYRmLnEXAiR7CQMsDdxTYOYPGBarTzMYzW1jEr6uOyrNh8b4tQITaQYxzTqKVINFc6keFUTEThpcIYVrWLw8LqBkxXZSKE3JbA2KltLCwVkya3ZoyZG
+pn8Z4-1H7oBLsy7Z-WZgpBU4HKGzqfLBACYBs_NEG87PKWTfl7LDuZ-vXiSubwXe-mOaoB7SI12kuuGnC-EqaXMmKBKZEHVEvkihvvYtVZ-t9t4gYGvyQBLu
+yArDErRnkwEzQa922oQqX-ygi3V_DLyKRkgv9UTpIzQUzE9kMyfpKQnu13ZyYQeRYtoG_OIeklCjiIuHE4W7JNK5Ra-ycQkgnnWkjp8IGsAHglvY3A9Wdj2k
+BtQCtLoga8E7XNfl2OLCGqiT4jl9dOOFDRHvc1Lw6YP1yQc9Zns-l-YQmNS-osUHZMA-BhopHjEn1aVoaoFGeGWE-FeePNBRtRx8PZCGkst603DQRkMARHyf
+IGjRewDKsMFWgYsDT4LowgKVBDCpLZDNtIj_Zw8Pf-DYTChvfGOfQscC4NbkdktbEzjZCop2Yr9mYZ66TPgk8-lj6rKMj4a7aPv_4cibpCm6hD6BoRgoM2wx
+8LHXGY_DvwbW4k1v0X6bBWXc4ThqJHb1EEf2QlUfW2Tokjc6EkOwx8tKwqJ6-GrJW6oQznRW88Rk68sgpQLTTktsIHgUTJlSrWKhIj_4KT5RqGXCj6FikRnd
+AtD9b7SXRo7TY0Wh3hoMPTPUc49fsp8zGm5DHE5j-eYh_zjgCcd9VjKClMd0jYSydT7ZfVa76mHRwRgr_XwxZ_g1IJRSE7K8BlRAsqYjJU4MOT5q_tqqujJI
+KUk-71L4XiLlT2uYnZulvgIMC0795awhDzGZRKlq4tivAX5M0XYPipgf5w3YFLpNQkxWVvsjkBonxkkRKDcUa5OFDb-vWv6mrLN7EYNi23nwtH71DqQ_WYOO
+s2EKhpl2wTO3u_5ERrcinC_KC5MR_fmRyETm8DIvCu7QmL65qW5a8OpxFTT-v6-KH836L_URSzVhWJdJH0M6IFovsyPnBC2xdD-CHSwShgHtl26hNlbD3Q8m
+QYNSwOvKOArNkHY3IE5_PFvHTGjCMazV1ZR-4dtfHkZ5tlm0f6f1FqIK1Pr7c8TsUynB-BYJLmgYSGsSkKMsxfArX-jJdUp0-OemmS74yEfT46rMRiXh9en2
+IsIto9xq9BByIDu1lz9YkJeIiFd2PHTZziLyUr7_yhZoH01bozmUXRTUVFy6biVh9d_-2vQfJaNzS7z78ZU5mWdYp3P54XQmQ2Gb1gs4pIr34eJRUczT5WQs
+wrsN-Be3b11KjlWv4nduwdE2shs9Y-iMtUg3LKN8quwIFlOLS_0DqHjCBvByZbPI7NQQPOzLo_8sNA3qHpFJQUGFUThEdZqbStzg0qXPUYQTdQTr9PUMv5Je
+F6zzoyS0MWGPmhY-Iyn0hFGdSu7pk2lHIM0W66_v2rtq-tJK6axJZtSyNzC4AdOfirmUbRexT6v4WeGBAEPNB6XdQJ_vipXolCcIYh3NBjRKgbLBkqdO1aMD
+ZrntuwdClMOxJMuWvF7W1oc055HvEUlRAInlk4FleIQjhW6hD20a8jZ3s4eXl3I4tGSW9fx6XWL13DPt1phzjU2RIJ855zlJK4oati7bsJBtJAQ8L1Tprwdz
+aeYd-OWKs6h543PwvdukXywcxhj1J-ytdAdgoC_bVVW156yMK--F04XksysHVc5zPcGamwQsnR9xLEA4vokfeWnjwuBmMd99qflXVFD5clZeOHn36-Uov_VX
+HMkFb0QXqObfmcTg9HZyPjjF263bIUmduh5fSwdQw04qBeVw35M-mZxSKFUSSoTwJ1gaMQ2d3LvbOaNx4XlRn6OMK3kgxerrAZ5gz8ntFp40wHBTEXaqcngT
+JdleFRaSdxe9qy_YD901ast7jf0nrtlI1YnfHhtljWed2SRpMn42jo4BQwsEilHeG8O0D6YcyO2Bjb4_y9MfwZQHXNTH0bkTGg5vRMXPnmVycnLNNzwMzjUS
+2qJnarEiKE0oZLQCGH-eGkD-qUES8xMceooU0UbeH_9aHbSOTKVdQZ8uAzLb7uBQzkeVPNMguXd_6fbJ5SxU_Av1w1WiRv6OcTul3ccGK6H1GOsC_TD3aFfF
+kuuwmytzySlxiiYauhkXACh7UBX1E9fOr2mLw13Ia8MiWIYALq3t3Ny8SPgJo77SbSSX4_ek1a-i56z-RfnbNt0nlbGleHfAAcTdz9_fsq9Oki37zCSOHFI6
+U5P2tCPJzRzlNsn3cG9TMxGH6knf59QTTilV6r53JgcwG0nt2NTjvGqFtESHgQ1K7oXf_5VEOLfqgy8iVie_hC5yY-KsMw2LbE1vm8iugos3rXjnmMGjA_Ux
+MiUauYVCg3Du5jgIq2ZNEUuRfBrQIvXiojenIozf2wE0ZKGqddy-TGBNASSyL_wueFAqGKGAWnj47xgoMr9VV5Dt1tJkUTYaLrfn31WeuQgqofm8_lTHIhrD
+B8ZlkvWCgIFKqqAp4tDREmQzh3qekREf8hc3kxOpQ7LiXI9XLxxmnko20Qgm17m2cBmyId6KYblyE92D5y9tRaqo47f0ZfjKYNuStV9ACdNMO-iDdliPpoNp
+Uku8TsBl2Sue1gzSLn9aOEem_peHgPnPDl9huDONVPfqiDjw8HJbmBQZOqvlHwaF7Sqt7GYZz18DLIio_ebj0m0bSIRbLjJD_yNHRCIgVCseJeMs7QyyNhDy
+wCpGeYIFR9HAXrvsKjUmQspVjieRf653pOsv8mmIuCZjRR_GuCGv8YJpJ6pO7mqIHwuE2P9aduLO7AAcoJvG86y3EDLL88n9M859lz61Sp8qE0mngeJd4W5d
+rExhoyOFGQINwF20NDUMZeKPhX4UU_WTet1axU7dQfMD0mIYFlsi6kfcGNbSuoSFnrpWf0GY_OzV-wVZ_dI5kR1mHgH-WEGF1P9Rx7zJSKIX59XBDOrf9CY6
+ciOjUqfXSHieXjofquXvryP4l-zQqGEKLl_AXRhpEPfyldHVGjWShXfkUkiJ62b-QKyp9SAngK6a1pQMsvgZa7beHumCOWLqwSSE-IalwGOMIc70-IAd6Ql6
+ms-SszYC7Ko4IankiVJuFervZzhs7GnRd0CgoZqvjBlOqjtp-5IeJO03EbBUYFgntHAw34xMlrX3Yq1kiEJBSFQQ5Y---U_r7yl2sM5g0B--f_RLOYXQAmxb
+Ih5XEnMcx04zO5ayfoPhADGor0IySQVzf4ck9PQL1ashloX1FQeCi_uP_FIQK0OScqgxynJrBwX9RhAm76lp7oFzJQsVwwf9xSb_y9mIDFemisb740nvTYwn
+PWEVXhDqxOySoN_scV-B2mhAfB9sgtrGiNPuW5Hzz6tlylgkoMmw4WEJWZ5jUWNF887Z7qV_qHb8Wkg_ueWVIoqPyTntvdm-OqD3nf3s-lj2skunGU-A0rQb
+8DxbFnOhHJa_-WiXRNOzjyi375OGkry-ciYMNv-orLwLUTgYZDXUVI_e4z7kzFV4Cu1-QHqNDn56ps-8BpU9SoPCx2HR4mTFzXEFZx6oyitdyfqer9g9qNge
+z0GcejlQqCqeKhK2W5D0-lPSA9l13CPSh4bTvGHDn2u5cqmgVhpku5uLSYnwdy6ZjS-o8behylyzpMdI1SboFra6yzKngB78Q0Uz9X4oeBF3e-cgn24s66wb
+tFFBGD8DF3FQgX26OJCQZp5K62eUqGMjNdKnc8jWbgiUzzCPOS4LTaAsf2e5pNzmp4PW9UFiM7XOuttxcFHux8BNAVoHz40BKlQq2m1M0CRNBD9o5j3YzXwW
+OpfRsufLCmYV6Lg-deEIeuBXu4G_wAxo2z0-nDl_h9g6jLe-1C8mNng3TfbZawvS-i5TfdcYPpZhk6AtJ-91FggCgOeoKxDIkLBT-jlq1MxibCM84ePf5Fa3
+95EuKpQAbqUCzzdcJqyKb8AjEuqJjReS_M6YnceCMZk-TBAkv1Sx1yGF7pQ7aHS3ZqG1Zcl-GDaXIANGhIuV4nl0ebDHRQ9MfFsMX2ohYOfAHFyvRlVeay84
+5EfBUy7ZkMoNYSS-ShV8JE38weiR6fOa7rLpLiSrmjTWGh69B3Pgm_xToPqv7tzY1Kbi3MlRireRJLbMgeiYo0UbyCluMjI3C2WsVvEO1-ff9MVHOKG0-adt
+ANPiXWZgPucUMMCkwhwurmZaiKg466LtpUT_ljm_F-V3In3_mEBk0uZsF-05TGNb3T6Sed8guCTANw4B70h-3Q3J8ZQc1rmCUcPS-0NGz3gloVHrDr-PCbrP
+yTtNRd4tVGwM_L_yJdaE7g8dA0ZRHEFJf4XfwFQTFNj5JG_m_FlVC8ofEIm05Nfw2YnkcbYvGCj0-CF5ICZ5zTnrj4I7yhvR09MmrNIGTYtilhIws_j8NOns
+KVyaLBzzoYC0GhWZvP7_ykqUuzocGuuCCLseVWJfXhqT1Y4zPfadOyVI9RtTnmbghTH5TOEcLf5Co3f-xLux_o1XzHN_XiFFU4dc9XpJlthobkvmN68jMOgQ
+ReZa3EZ6eEF5burLIzlBbC1MIfqj9kG1xeb-fobyDGmuXY6fbzH08LnFPYIoipDzq1065DwT2CMh0phWz-FbD9G1dadrSsZFkiRHWtKFdndvDRFye7fJO0J6
+2JdWyYlvWlRrmjLtz6LNAXfP2LA6Eeff76tP9N8Yalia2OP_0QSbhjahurg761ZSe6zRUMjdCQde_9oKU61XcwmQ1pIfqKQCh2-Gr09pDDQghhZOkE-etcpH
+nN3k7Ww3oN22-HRZVb16gqgVSTHZjZrNdBOQ4tycgIt4oE5uSey4X-5SOE9X_VL9F2CbuI2jDmE_fW5gtMWrILNwushhJAQ0ZtHyg8njlrA6f1DWmyst5daq
+ZXtjNi9GL1Ij2s1S6zPPkVgR5tQ7Og_ywqKOuPVPi_fSG1neOprhN5A3eclFXHeJfLZkRmi_8o2Kz3B3D-djiUWje3m5pqRYG-umYLLI2zHHAOYJBRpDzlZ_
+HqAelFSiuNszXTcHxVr6QsN9aqq1YK2DvNz1HJ2uoaM5BwyUeoRDXQSzCIYrCflNGLuGIotAxVcI9nzf_yMbDiC8RXWQPXhyV1fzjyCcCL1l2Jof1XAMWSoj
+Et-pZstSkhmY1O2d3KL0Y_f7E80YJZZuuSC7bqUKiuxURGYtWggEyluHuR47lO2c_Y1yePBVPpBrK6kkb1LWoO-HeuoqSNyMyREl4xT3dNULi4QfB66nPuW_
+S7H5k0Bjd_9EOX58GOYWfBBZiF0TmF-09SEbd3xq3yRywFKlSNUghqgU-dB0LSIIwI32gx_NR0dFuA-J7V54H4GFqoP51Mdxxx5f34bz4nwvEHWyKb2Rm4c1
+l8IXUabspH0fDNODNctuwZMDOrbpLJbcUafi9Y3i2h8idNidKBz5ws3PcgxaEUZh86HJS7aGUAKz8FcHaZU5vcRPe-htoyvbkRk23xoOrZBsPjQ2N38NiA_L
+5BLA__pE2rSnpg2vxSS5mcG_RZWsd89ilGEZN_tA66FPmI3ZbJTtV1dNUE_we-fc1maeB6hjk-O1RTcZOxyV-Gn_fds-rtXWzp2OkbYjuwNUo81KOjvChfNg
+EdMP4EcNmbxfa7KbCIrpa4C3mJxwgyg46JvBlScMXRh_sTBFockSmu4AIj_559lDORowSD7ducCtOuH8iQk8ecDT9OTH0s42HL3IkdRdK3rlfSzL6_A14kzW
+lAadSIVPcMTcDiIYIMM1qR52VHsZkMvtS5QMrT15zxWsWT7HkGviIqlZRnpF9X8qToEej4yzJN9JHmsf17_86p7cmpQh_d1fT8MDYhuilCuza_YCAEFNsU80
+DWg6GjGF_oZYXcPqfL72H2DxFWmgSS9QWbSDHduxm6GssoRPBNNPdi8m3fxNhzdL9UtPwa80BBmbRrMklIzz42FnW2BnrT60dwvVg0CJm0IPwuE85H6OsKMI
+RP8tvjItibyQSlLUM9jEXzsspq79DUIsAHq-u1NH9O2MCwUuNC_yqHStfZP4oTKbJ6IY_w5nnN2gOO6znd63qBZ1IETTAnpJWMgBVtQpAH-tNLa_hmYGNx-w
+3dSb_luUmRPjWD32-wuQxvBAzailiIZOh6h5ACbh3ko6ESju595sqHxNyk8mgSXsFNV5vL3hU7yk1lOXh-ds15GDJmpuWd3xgXR8B-7wUMxJolIcIbAKp8Hi
+Jsnc9BfkQ9MXW3ATJTjOHOfEyCcFE774dm1vJKaeq9ZWFqFoNmsAai51PxHPIlrn_qBb9m4HCLVrJ6LobvtzFiwxeK-bD3JohFd0NARPC2CcMw0iyk7WNy0v
+gFET-IQD4QeRdz4LP2-UIrqvhBd0hQ6m7raKTVE3ZMznqjUxOc5JR9hju66KcDP5TRkeIgXuhv4rZo7RIgGVApBwc4EcUrBE1oK877Sf_2Cnb3l6L4y1syLL
+l7abj2gs6bAy5BKXavrvqe0f0dcNFqhAmt4zoiF1MA2xfJWfFY79YFFvPtVvu12bD9rPMDPmXQgAhGYlx0M6C1eMWAZQcG9c3I3JgqUg56x9omw2dYBEVp8f
+MirIV-WlxM6mWHBBjhdPzxL1aDQDnR8rVb_fYSvfjh9zNSCKDdEh_SMD77zGU2O7O8JTE79ls_-urqIibvLvQNpKuFbl9Csx8VpD2Qe8ZnAAYKDASwSRwl4R
+W093Xw-8fCt0jiBbzInnVBXDX_pqX5Lr7vBG4ept8cOUFv6lwIoBoOGNzS8xjb-ntvYWEzFlKA4uJGYBVixiTp1MqI2smO0glSvGrrQ4eipngNZBYKcwKcLF
+xUbgjl_LCAuLRj42BN5DRaTjU-PDdA_6jb7gS9Jl00vlMX8YoWKxR-1fpq1UqoTgin5-dGwK0-u6xRsRz0Bh7MyJvwD6yrAv2hznRslx0FECvdtStNWFmqb0
+56wogNs6TIscAaoRBzVYpiHKtGE3iU0_A0pb39Klz0x_-hJf0eX5DqC0Xte1kpvK68O7g-xslhGB7CuJcU1YzoUSFc7srRdfdmSmX7KtTCaLv9TVnpe9g2W9
+cy_trpX_rOX6azXpGjspPODwIFoFRNlCuieolzbay4ILobLgv2Qoz18bc9JmsWOUF6zZqHHl4QeUCDsS-vUtEF65tssNuYBWVLGDwp7sKekghFUu6zzJucDa
+2fJndPCs5HWOt4SN6t1k5NtcN5siKkHJQ3bTsxdM_ZhDep3_m_7UhTh7mueDxXqrj3TzZVwIN_bfMT75OIuj8m1SL-LvEl8ltyqTkRo2vaUb85oPZZQ0phqy
+mJQ3y06VzeWbyy5Fs1ivr6J6otvEidsqeWc_MN7FcwKa9iOeC6BtFGcwv_OQrQFyPHqf8zYfFcIBKubzioqex3r7gMVSfJ05NUtT8r28kRjktiQ557YXxbQF
+mzT-cQLLS1Spatcfy4OALjJHeXXWktVFas_BJ-JP1lJWv_gh3slz48qxw4nzYvlOuq0JhHXAqvWJUFC2RYPb8GW5gc5RL9bxXjLLw4IYTeVIZ3j_U6VxBZ5_
+5g-j9ebTu7F7mwrbkB5D4ebkJGsW9JqHjdzQgeETnuIlq82T3EMJboZKE8kacOPvVfuOMLetP5H_pG-Fm2Fk126mlfajZ1_PPopJW5abkLy9lrYdom86KIs3
+q_N2uP15nP4IBxW5ksb_I_8AaCuG8nyHsds90TkdzFtf_pSFznOn3HaU20FTdEsChIlQayNGVVF5fB6RpOn2nx1aG1Bgax_TLfKA6d8Iv1_NvDaz62C6tIYL
+6SFhLAswE6FVbC4-UdCGbnTmLvQmwagjQFRZzXQV7_fvHtooWR0XbUMlTK0dGTf7rf1rDZXvdrYSVQm7v-iK9IhJebol9uxBCXTMh_Hol34KL04bHToybPhR
+lzx7PW-RaXKjUxt3gn4WGhX_zvbjaif6gbySB0LVA1YpKUC7UWEdVccyqag7OqrXvw8zbjU9p6Ls9Y4gUUuGCMFS668UWTvw_5mZTXrUiTtl2XsESr71rJuv
+R5xJShDX59kjqhAzFgQn_G7oYJKXlZ33kg0oWEsIntGZUPZG_0NNLGMEZxIZ8b7xe4jOO2iE6PLSH6ofplJiwYJ_ex0EUy72lMa73eg-zFRTM5vvNUaGteYy
+5rzqLQ5juFB6EjI9BGUoHba1y2ufWQw0h5us7hulvNLN4LOLbQxAaAJwSnsBLcxeBsCJcSE4xGrjtjOmLqaQtGc6tZNjKWE7l2KFKW9QRBS4CNJuk5Q4ntDo
+yscY9BsxfEEFmmG337Rq8AJ1CcqRpo7mrjXQHfW3H89tn_EvUoFdXWejNrHCQy7_HRWvGH2sbOiXhBd7rSqeCM5wpWxcxI7tBozxkT_ccG0NIhjHzfCfrDGs
+Y_DfZKDecebzcZ2f_gVWWsQ1-IMg5l5TSUjAJT9U20qewPa_Ks8MnzJHV5KgE4Hg8dNW7eSjdY1sSZHKUqbSpOYeDTLDHg0-TaV4A6nVs29KnWY9Zn3KG8P3
+Fc-eW_jDHg86RNES0XLeZ0M-tpIN2PavQjdiR2-8irhtAyi2RV2zEeRmwUUPmpddOqFidU-utkgo1t5EaQ_vFXgbwz-ROc8_mL3CA33p9nmnSd53OdOoPQxm
+gdBxOfWMEfMLrOdf6nwIhcOWnndWD-LkthxYX7ITyeUih6GGb6S1sarL0P5XAspk3tlL5MyUE0tqXTGRIUwTOdJndjit0PVHBunXYRkG_2rEzd6GnEmQqzrG
+CkhNTYMWSlItlzViNQQ6tDcNXOoNQR7SiL4efjTNX6QS_uztDLFZHVUYEE9tlKwmpC8uHrCDWQQO86V4Kpnj-Qu39HgzMqHj0NNoTu9Hi4Sq_javzwt7MCrl
+tRUVsb50hdQJObxuNHdO3V6AF4u4Sw3kHPTjRdCKcSmTv7zqpRlSexBrfNg5eOgEuF3HTUJ323jgXqfkMXEdDRgbCyXe0LNli7eZoO0AhI98LH1PB6kjsDT1
+xcwGMzVZ3VroShBuJkreEF7XkRl6VXzmWtEMdGi9dfpFQeRPYb1dCIRa7n_DpEwLTTs3fkLl10Xh9Ypm3EEfSNaYB-_MoMocIu_SLLkfQKQhGZJ0PTBNUbWf
+uAyom_A89PbeiLKnpaN-X5eGuGUlUAlMzcq9rGKoHE6iPZxObu90IgC-d920PaFTUkXyJrARZM6byB3mR8Z9By0sQknkWGQaixBHAmp5OQt-vRGkxKHB5aM7
+LeAjtimUiUIsndu2Dm1E0vbXJ79vSU44TZGFiY_4z7uu5xXZyh5-0CZXYur-RZIKlVSCm-pg0Y2ucbogc1d1aAY_AkEDv9Thl_T0XHSF9msCI59BC66_r5E8
+g2BiTH0QvfRfEbrb9aM1pW14_sl3YeQcNetE1Lq--GLZ8vB-H51OmVctgvPLxVefbFdHP745M9gaqf-lik7Gv-c-Qnk0sfnWb35AMsJfaF6XbNAzUyEl7YZ0
+3N5PpC59GgY5nA6njThzhFK-cbHVoZOq2JGsyJLaKug3zcwFPAMLkKpmZcII8zGgf4IAIqcmYosbAMv19l4vWlYLJ_ct0JdJQCvcoQqc0oHArtx0zoVyzU1-
+89WJbh0wqhrCr3HDgF4Ac6v-CbJILbd3azxEe4D-Fc2a6Lzb0QdcgH2PmaMnjw0YPB2Zkk8f-wAUzYwRHDHlqZ75zlmlfFoxIEQc9wL7DZcdaR4Os4eExvtU
+-pwuNXH5f_0avLOa_VDYml49YdWIJnVXU7XSyRC_vgY6LOdEj9fGfiSy1YABSvNu4jhTvHsw50a2rGinliEaJiLp09SgxzB-O5DL5QLucEsun416cHRni-gG
+2Fn57tfv2hjD5Jq4e0yJOEMwy8WW0yUT-9PvM7fiWuNrI3BrgMJN__9KFwhnxatr2uuHZtlmNONOjBmsl1yYByU_BhwOzVkzNYT6AiMqHw4uY2LKmJCw9eBY
+J-wKuymyUg3Asd-qkN2_pqUNf3ktbt1Dnm19q3OgJJsS6Hsf00zWr1wgFr9CCb6T2b3qgoTwcIScpmUpkGH6V5nZxOTEuhtFUTz5b8yjeojU7S4Ca-AZvlGZ
+yfbM51vtSu_JrWVL92nWglfk5yAhGJJ471GV9idSdZudvuax6uGFNWl_3DVd2OAsjEoULVvRzUJbnkIRZOYgogqdmdG1lCRVf_lr4khyXtuq_z9GSrL1YYEL
+aJrozZ7RUWwBEXnaBd1j_ot6ghWtpyzu50_SmLHCuRojqIRmtWoI1K38HD7v4Ai-PU-QWJsxsR6st8oXBeMWh3XBFYnUzJ0HEzMDfYZgYJMVv8koxsDWNRJe
+pPkgVR3XhlGJIh6yanUC2DreTTfxUsGGExgvNAmcr7jED1072ykAi_cauFu1sG-R-bo-0SqJcU84D63GT1TxleLnTJnCEXQ7fcypaSsn0sJsA04Yy70gp6an
+IddCxJCTKFQkv7qbegGfoOQeHk1WLjY0TWkRfttJtf8oYrAKskFsNVPiVpZtuwVf-N5y7MFUa27QxHm0j4D_vpz2SWDSjZrpaRYJIWKBRoIfqIKU9mKRYBGX
+V--vPK3ycu2_vQWc79M5rwQxpQ-FUcBnDZcwVhXP3WcpAPnM9O4QchiCBd8BKeGl3o1ybijzDtig6fL5oeTGc64k4FSkJ1Obxw6TVv_vuFosGc69jt6u2MAM
+DKnMDUGsZBukRNYB00j4gf2DV_v9iA2sBuA7TMN_rBBQBEFaxfLS1n7nIgCZNs-10b9_dxeZsfOPH6fNbVeLlAVa5Jm9uKJwUOchiEMtqNABD-Fueo46rwLc
+O0b_FGmgAx9YeGdA2Pz-RZSSR0OEKW_A6fEVaCowKC1lFepJr4t62ihLEXOq5OQQwAb2KX3ZUQOYRZV_CkkrBBxshl-y7PUu3UAhAxRdjZeLP32TF6TLAsjH
+u_jFz8Bl6NkXZeN304vt4k3kgjkwluq6f209P0y3EDl3Jhb9lz_uWT0efgx_Av8ta_cONms_ycjKja58pnWIKiBuWQiwnKO9lGjLazz-7G_2ngGma2l7UWrI
+GzJucv3BQ06ghL4XR0xr4hBHL6d6r7xsRC2CTBXJTkS5k8PV7neVEAjfrB7EU71XGZ3WCBCKxCdlY8VCGWDu6n9XcoT9OMNVVd3eECXDl7mySmixf4LOgnWc
+4RgCEyTUpQxSnqXoIuH6z6m-zG_bB49zLkLgAdQAjLkbCk_gY3-dRDc_SUPpW2PvBFI-6F2rc3tdRKAy-GtuUEwJ-U_vAujMka8A8koIp5IKIZ6zd64HikD1
+g7OneVwCQsDTB_esi7pUl63cCw1L-O9RWeJNvqkklR4NjRPlO2AHE8aTWqc3ElYsxv98kBvGHsXMa7gG79kT9xurOT0I9v3FtGzUoGcbVkDKBp4U0wdzis2x
+IV6-KCVYuFDsy5UmCiNyJuh1B5O3HDeChGOD2UNjIDoYcYjEVImM33ezqMVbK51Qyuht8PYtFjUOcFgjJB2aqbQUOmJl3pv5AgebAi5vd7UM7B8eVddVHpWi
+TOPF7yjQhGYPJTiNZUWUfCMdE4myHW93Xq14R0rYgZR7s5pfhGTp0fUrdc3z3mNnOJHitKzpweN7kIq6UKjPsmz6B6bttHW2rT6tIVBTmgcr4XntDGNQn6jD
+FdtaTIFV0OXpaSqNMjjsT0MJTGtTj92vMfqmL4h6dc3g-ICHfyI4pzvzXz05U7Y0noTtDQeAkQ0Ob2Zd5CPWCa2KRj9qUu1XzPV2D62kclqffcZHS9Aa9OdY
+7uONoVtzR7hspEa0h3EnDAednY3pNRphqWnydOjacbHSfkw0zys3P5xH9Ns9NK4MJzKT_ynOX47EIQtR-0U9QzqLPm1Ym9J9gwXuyl8qZGeZRysmIIok6szE
+TKbB0rLD5js8XQ1gkVfB62JMR7wvlt1V7NrGcuauG3mNFL8ULgzYSZiNj6yHwI5GMoWlTTkPqHZI5NVlUWXGmYDSoyyklJPnPPwqr55mwsjZjLcE0IWh0c3t
+b7ttOGFg2tUy5sJu3bZDjD1nzZhacLi-CgB2tIu9_7Qv22l1fCBHFc6M66lfmG5btB-abSHrLT3hlaNnAs2fcVmfq7zqgi6jVU1vnp7uK53GGCZKuJwF1Cvj
+Mq6JDENUn-iZKs0CQfpJVPA0I7KUPJZae7nOU8jfANXVHMXFwn8KQG-QZ_vRuXbp8Td0muH8G592mJLe9vacpzqgT2eVJ5KnYVEEohib7zn2vctMCPmv4wdn
+1i_jj1CwFIGE4D_vb5HQSojmoZNs3F3jVsMGLa_e_dfvbW_R3QiNEUHTdsYfLVVWyhgkLiCo1BHcmnmNjhfDzk16QhKY0jJ64_JeBZeXYWJN_oTV7MMn1aP2
+VMzQ3escHPRzG4JRvzqKu5yBzzfcteMJZQpGQ9llayTZP5GGimAx3b0FEBeuTUn0D2aCOD_TiNX4ctlZPSEyCjw4sbvfI4igLzMwFenIPFjecHr-tyRgalw_
+NAOWMjAKhHCixNkNvnNrJ0CLWw5ft5dgGIP6vse7RUkC2X5-I7TetebKKDDyjKi3RlR20OuBrsmTP1YquUy36UEXJ547ilJvJhUozsUWlC1Csam8xbhNdUfB
+pjfv8CUoOrkwlfXIwQJ8Erjk9Sm-F6xRMT1qoHBOT51Et68Snw-L43AYfDrFAJWdXDCe7AZl1HZBbIQSa-uXg5D0cV6Tfz7zWctICfzLLRBTQw2pNdkjiWk3
+ofN3DLD5RjDADEeXCOYrB9K65NH4oODfgtWLsqiOftOxvEH5LnDOfInrL2vwov4IVJwlGRSa-mp2ILr3z9oE52SnvopReNAClxhPneOr53LahEfosbsVCSSX
+kmnfsPFnTkFQa9GgiczrC5aeFqJh6DEiv7ZwmdNFQGurwwYXn9cyQtpLzSdi4qgh1z8x-2P3jUGFjjFMS5r4FUzkWmz3mwSwg3hDZRXO22vY2YZC57YZCllX
+4eZPQ3TMLyUWKKk_9jP2rL_FeOgponLdOtyOpAlmbyRlHQh6e3JhAq3QueQz8Llg5M0YtGIWbG_RiI5gMwSwucb-h1kaW38mf-5hd8T6HVSKgQqIMtZq7315
+5g-Hbx1qg9WCbXZmLgF3jsCojdqMQLyv1_9rLQkHwekdzPs4VR_Wdna0et7nST0sumWXWWLmTcHqRlwc2WAK3EpkICKuv67_0s74FT7hRrW_CVeGI0sq3f7v
+g4M0szKWWqDMGAG0RyO2v1O0xl2PnXa8lkkELGUzDboA-Fo71fT6kez6k4p7UCeTktBrdSsqZJx1Fpvsh_Xxus964rRfTLmsBUzHSn85rfvIzsJA4_BD1IWZ
+6PtCBCRco0sOvjdpE-S5brWcI8tbpOzs2SgVF6BFqmjVrKx5BgKSp0u_dkZiYP9Pqq863rkKSI9QHQ-KitpDILjERsq2dyFLvHRExbe1POesQBDO1Z-lXr3g
+AIaoTj9ThooZzHbEfR6JmJcsnHy3DSx0bI7JetVrJadlqr7pOM82GuAwbnFj_a94ArtJuHjE1xeOxG26HfBT6YCzjPL569fCy1ZfS2wzZtgoQFh_5KDcgNVR
+yVGv84vujAalzPLX2Ila3p4QMqeCGdzweTgyYAfZOIYAzVfSdejmimNuZbkywFcyyX0qzqm_6od6v6oz_PCjNvyh2SOMPbrWGRrZfvD7b6U9k6-eHMJ-Hxy6
+qOe0ciQLDkOhhWEqRK0m6CC2YS9geW0qhjA1jp7D_7YM9fyfMWhUlS70tUbk4bt91_FHz_tXevSrSD9A44z06veLYV0jnfzsOM08WMYO9LK5vmCVsv7ILmME
+OJrS_J8yrQZfOUa1WSwIF1v5T8lrgaAOWpfuf0Tlcpc_vyFzPg2xJEQjlYvOdupOr8wd7KogWE_jGJyNcCuz5Fcg8gTnZJFdyE9hiMCp73wLWQPu62xGA3_G
+SPT5MMS4CY73mdUutjkChWnhH5etQ2fcg0-FCBTx0ATSjE8xttSYrNPUrtwHbWwcdl-tlJJg3WpImsxRrVTqzoCOFJvI8sAfuKH-raRlCAno8wjSfvF9mRdL
+asgmpZ75fWN9TzBiEN5-iFa24GAlZWap24hl1HRnJXHKtiV_H2FNc5958922OKQzJh1P-tdcMZBr4zNfNtsDDUrmEdmm71x02YNMktbKN9pBnrGPF2VHnJV5
+563D9DG-0npkFGwc0YycR4cZvtqhllb5jqQL37gqPC8G8cVBFOsEdB-A3HXGnl7ZfJCmVic2L-AV6PMx0rxlsSAt6pihnUM_qE1Lxz4GLegIoIiGT1_T_ea7
+9Sj1CxFrsqrOle7wTVIAg4v8I14eJmIRw2uDKpP6r6de-8eevGAxRlLaV2nKNTSubrqmIIB2U8Y0W2GbbecZGxnkpUISj4GFqwFSJflRkn2l9h_tu-HqwjWx
+P5K_pzP9eEq9ZRkQEurXB1auVjvosoffiEiRyx6WKuMMdz8E4Gxyorjn7AuTQekSCc6_2PsBaOAY9abUp7XEhMoZfyv3wkWoVieGFxsqmKd1pNXCBg57B_ty
+5liDbQqCiQNomwkxot37GJ2BcRqctXeX4CtWFN7DFITbKDojLJsaSlvHnW4Dx41goR62a4zzTy8rJnvfGSujnEapI__VGLeusYs0Hvsv4ZVDf-vAtEWdxfs8
+mgnIqST7O6KNxuMraPYgUxGHGhwmVeaa9FAFakb81d8B2CipnQwpQRIJCKXOJLA9tRayiO_HkW5bAKmWVtdr2wn55b_CemKQrLWmT2lIoesh-8CuL-v1iANK
+X0mXEMOQ_jjiY-h2R3hY2nTWX4WdqzjDFVEiztF43YJqBhvO66iGNIB-Wjnyu5EIIY51BEExAGWiD_SemeBlmwytHaq2jYVAo19DcyhoG_oWGCv-1oVbiDWa
+xXq4GdGAKLK05z2VOBFg8w0IQdYiWIhJhsUoKXfMCKnia9RqH5tpUpSChf36MCMXCul1pqumKAfK8IpRDBSgduU-mp-Fd9CetGFKCNBFP7xTZL6ig6cezmpq
+e8t-aZcFSJYlI7mNlmPHkpDmY7tenHEGGkiPUO48oiTbXSIBqS_GuRJBVtDP37llRSTGPsdR4aqlncGyzCMEs4XVTXsAkzSsgo1RRxMohIr5iSmyrg583-vk
+gvYsbRKO-kzvj6CvMlwu_SUyWp7qeTGUxU6rv4Ycq8vKJsAVGRLJNU8qfoYaupAIsZQ-qY0j0EqUNsDysQwRndgzFcFPN9uwRDyW8jD6Vld6A1fW9NVOfKpj
+4tHQ8dwniV1NeiYprrbh1EgTSI-_WvYWFBIoEkPZ9oD6lTCjbGLfmLD6zOW8-vugRmV6dwvLyMaNKUX0P1OAikg-hj2zmxGb_UoIviXUK_Rlx6K07J5cgXZ0
+Of9_BFeWnWjzUx7y4WbtbGd3YtQ609RLnuMHmWGgCJ0VljraJuv9SwWjUThLQd3fb3c4lrKoYMrou1_m0c3lvuAgsjCVMuWLYFiChhYxvMOWsSto765wOx0n
+zC8eGPmqs6IJLyTtBGYUDmoP2EUZO_yMqI6ZbZRmmgN_Ykt9IjZL_p6ikdPXcMHGPLwpiD1YSWjLcJpb4ItIek4Hws4YzoRh_zbfc-vgOA7rUNEcwplQ3jbU
+YT386SdM_l8Cf6_ZAZ7g0VpuSx5EuUMy3KcuxRXrPY_A7VUHrh98ZfzTWbNqoIM8L_DBfVB_IDcZerUtMXEhN5TN5Pyyby5tpPX9pfBkm-Rhtd-YozixKlXQ
+DXpjHJhzy-gmQ04Isdo5hz24rPxrUK8cqNUC3haA7qDXtuY9DaUXrz4FqJpgsYD78SpNLgWkyAA4YL_LzOE0EmFumz7X24FAK-vTADgwoO-Svl69n0hZa-Jz
+-MM-xsZSCVSuZhKnAHC9nwQNNv97aKU6XexhRvuCZRO9k5Q1-ip_Tvl8aIHyDaPdtDyV8C2_CWfLwSN7Ff5KtZkl1x7rQ0kLJ4AQCxxRI7iJ_9Cvt43Op1HO
+isTILA1sdabE7ETnfMoYG8IiYRUjpAxjZPV4N7XXhs4yByNPvKgrXmcwaZ0a0MjQ8yeqfbKF_OZkFhhbPNUy25zRoEimLoQtGxTG_mRvCBukLFHl6H12LwFF
+Cw8bIIqqp131zUZ032ZHFLo-1hbjvewTT6jNEf0jFwwhGfsDoN_IZ8-0p-QXRKfkF3wDbL4fic5QwTR6YTw41aXI31ye5TEcpRd7HCGHaf84HX9QUpwwgRNb
+WRYlY2AvoYcmD_xXQN9dnl9wmEL0s3LDAbfnsuXPAFMOO_e5-9hCtSLjRrSGF7FbFcmh8DFbkACQjMd6D82CLt0G_i8VVcCN4A6PMkBY4wHSnS9wxdZOI66H
+k3-ziIsWZae4RQlqMtG90XQmGZ_tBJqV8tLHLguyqMFredBkB-wGzkHNlif4ahJLJWucYOgArJWhE2RU5ospgXJtLW58Y0sjv8PxxRpteRY5XWkKbCwrge-7
+s6RhaNsR8r41xEyxIuV42ZZmbMBSV4xNhvTpUcpt6TTPjiVEz34pr4zZfdfGYt6rJXu9DaRhG1JDFAaGxdux2zzSyHWzLfFKqY85-rGRjZnUuSUO4-wvw5zp
+qI7MZ86VTAoMKSf7r7mFgPA5LDrEWQSOTOnHC0JNuNPiRJ_tHUoYzNNxU_E_v2lf3t2DyPjl2mtkfSE7Sq3gn_wE8wHYACuRKly_nHS8PJN2pEVtNa4A7_5j
+Xh0RAvj7zxiT-TBS9wm5IHGT6GlsXTYN4g0A-lC5PAVRS3Sh7OY_txzU1rAGevgC_SV4YfiF-zGa1xN4zHFmBTE2H5hnD-k4tublEVzHScdDBSaHenXk9S8E
+K185BEFizPy4C4oNE9LoZ3EXA-vxxfqtVUNPmjh73PzRGXxJo7Ub0PHAIFkHxUNeztcQPIPtPtL9q5hLJudP0kq8jO-mC-pYkFL1_rfG4LhLCbEBa8VNphIm
+Ns_duUAiipy7wcOeiNLGEtjY6rDDjRoNdzuzy8qfKQ4-z-cXbwD5kOditMqViL0_QsjtHToroUG7UEykWjps9-yIO8LOgIs9FeUPuT0MdM_ofV_z326_GAey
+I7fMwlZPlCNCCTyxm3VaQV5-HnkdGkZPepfmQ2rmwyU_T8kBvEfbu6BAAwy1jIRQX4aS7nOZ45fEpkVkLcnlZIidLxTuTQy29f-u9iHkMiFMoE8nVSRD_dKi
+qWm35LKbQlRjZZVYcYQ43hFmNSwVjNHsrSTDGySuaF81mELcAQu94EurF3vtuRWlaXJ1Lqu82GRdJ7LnFe8VIABt0R8bsdADm-orofx0QIBkrcRyxNOSloZU
+At0SVUPq3bto8_QXxNjPDokmOtRAB95pjD9s0S2ErN9WgqSepvf5JsMh4rNVPDZZkA-DJyjql5R7M7UPFJU7tB0HcVEccmUt_lOjFQDp2QH_zo2QvYoKwUKW
+8UG8e7nczdW8D1c1I6H8-UENbnEYrA98hCSEoYfY2ZAuRrKXj92CexMpaNJd8sr3mSqz6byAAUdvaELePC8wWy1Y0dypnjq-aIjoSf_E5hKL3MSQGH-46QaN
+-LRD2w-Muadn1e-BHVVhMbLjt8hFhZA7qHw2HmqubFciTNNw59qDEGJsXng319hi6wND92ofe4kOU40wDQKl8HAg6TIBokwLVAh9DZ35TI-GBi72mLv6NSHH
+eAA8y2GJOHH7ml0SoSXC_hA6qSi_jR-HSH5tWYARquszaeexxN-cG1P3izOHacKAhpapUHHF9JYqVxZO41qE41L9-NhPKFaJZ5Bw-jA-ph5IzPlkVAZDMx3Z
+PKZvjB5g_QUZGrhcWBHqlGlWSeZ_KpNs_MKYdEyCF9Lg-4RBucQ_p0DJ3RHENZH7fRkE5VZNA7DKeC9bR3sFLvZm7ce3AVZbmg9X3UIxd2t8MQgJEOUixHEs
+fxDEUHbg7LdFBAcKdintMFw4lvtewvE1UazdLiHhfgpn_wf-MeUkXTe1yOVXjgw5R5-VL1CbLdirJcVOthKTdXn0aYVjBpQK5aJpHmUcbbxxPgMf7Kcmaa6T
+02MqYRsu8OyPeRucnRgDuYC4jjvWxFGoA2cVlqBejFViU9yWsMBXAlTDX_gKyOsvf_XgrrUzrmRAl4uhIlG2ZEGr9Uo-AyOqI6P-1vWz9HXtl1gzMNAlrV3R
+__68_IWxWaeZ3Dm2VIw0WDJL1H8QrLDeIJaVEhcI5u86cHqexiuLk2D-60ng5lzE2lJdD7JVdaVB1UxF4YT-PfM3Fh5MaKzS8UR8VPgNq9vK0jGrZR4NTY27
+Mjw5HMcA6ZY7AcqkvUqzytW0HoKOG2bKChOvMc7ss1B6xA2TTZQqUrOPG4t6o9FK1757GNJ25ot4l2DThbAnSdymafJtUBHLMjDJAr7xyjfmxkGWgi-fF9d6
+-0MgOb7dmWDR1vykhe_TA2HQJSRwdKvrR9OnPDxjYoxbx_PvCOfIRj-ISs6VCbDmQcwsi5a5gZEMyV3kA7o6DOdjdukuyO2YBtb4MMKidf3pf7y6Cu0HZ0JH
+NEf2a2Rs5nYZrBfF9czhSzDGA-q-xaS0fgIx1O_XPAx9AdWO6Lgn70ClUzvMTIztRLUUeWQ9ASzxQltnK2uJcL__-Mfvd5csQNUTInu9513kNKThkR_kwcdN
+JENcKWm0eo4SChOrcEFb_fBuS-z3eHxXTBNDU4FPhyeB3qXXSz5eCTogCbj4GKcNJrjcs3mIL9EpC7xR_j72fLV3Ouon5Sv6uh60-n2CP3JysxI3XfY-jM3R
+iAQ2tRqQLqv3a8iQESWWVbd0Fi1DCq_WnwfYBIqKs-iw8LlMvix4QtmfjW7pDy0FucmW62SE-IAGRn8UKpfUjAPJ7mN_lVykqFPPkwoP-YIN89_DriblnuMq
+FBUINpKuDOAbVwdK1hzf-2TNl-p5rKB7ragRuJnqdCj2MM6DleZQug52YzqSHzNJzx9NmSkPbM3WoYe3brlkMLCRgH_0PX56MDh1jaUqNmMeAT3U1vm5icqZ
+DDYgKeQ3ccViFDSfHc600OPjxFccqVDrLHTUg91JqUDCQHvHwhlvKFyXk_05fVPMaZtIcIERPbj57cDl_ihwyHN
+]=]
+local x=bit32 and bit32.bxor or function(a,b) local r,m=0,1 while a>0 or b>0 do if a%2~=b%2 then r=r+m end a=(a-a%2)/2 b=(b-b%2)/2 m=m*2 end return r end
+local L={}
+for i=1,#A do L[A:sub(i,i)]=i-1 end
+D=D:gsub("%s","")
+local out,n,kl,buf,bn={},0,#K,{},0
+local i=1
+local len=#D
+while i<=len do
+	local a,b,c,d=L[D:sub(i,i)],L[D:sub(i+1,i+1)],L[D:sub(i+2,i+2)],L[D:sub(i+3,i+3)]
+	local rem=len-i+1
+	local v=(a*262144)+(b*4096)+((c or 0)*64)+(d or 0)
+	local b1=math.floor(v/65536)%256
+	local b2=math.floor(v/256)%256
+	local b3=v%256
+	local cnt=rem>=4 and 3 or rem-1
+	for j=1,cnt do
+		local byte=j==1 and b1 or (j==2 and b2 or b3)
+		buf[#buf+1]=string.char(x(x(byte,K[n%kl+1]),(n*7+3)%256))
+		n=n+1
+	end
+	if #buf>=4096 then out[#out+1]=table.concat(buf) buf={} end
+	i=i+4
+end
+out[#out+1]=table.concat(buf)
+local f,e=loadstring(table.concat(out))
+if not f then warn("load failed: "..tostring(e)) return end
+return f(...)
