@@ -169,7 +169,7 @@ local farmMode = "level"          -- đang chạy: level | near | candy | mas_le
 local mainFarmMode = "level"      -- chế độ chọn ở tab Main
 local attackMode = "fast"          -- "fast" (gửi remote) | "super" (gửi remote, đổi 2 vũ khí liên tục) | "legit" (click)
 local speedOn = false
-local farmHeight = 7             -- chỉnh trong menu
+local farmHeight = 9             -- chỉnh trong menu
 local attackDelay = 0.3          -- chỉnh trong menu
 local speedValue = 50
 
@@ -961,7 +961,7 @@ local NEAR_RANGE = 500        -- Near: bán kính (stud) quanh chỗ bấm Start
 local CANDY_MAX_LEVEL = 100   -- Candy: chỉ đánh quái dưới level này
 local ISLAND_FALLBACK = 1500  -- không đọc được danh sách đảo: coi 1500 stud là "cả đảo"
 local CLUSTER_RADIUS = 150    -- các điểm spawn gần nhau gộp thành 1 điểm dừng
-local DWELL = 2.5             -- đứng ở mỗi điểm spawn bao lâu (giây) để quái load / hồi sinh
+local DWELL = 0.5             -- đứng ở mỗi điểm spawn bao lâu (giây) để quái load / hồi sinh
 local Farm = {
 	-- Candy: check = chu kỳ chọn quái (giây), arrive = chờ quái load khi mới tới đảo (không còn quét bãi quái),
 	-- link = gộp điểm spawn cách nhau < link stud thành 1 đảo, mobRadius = quái cách điểm spawn <= mobRadius coi là thuộc đảo,
